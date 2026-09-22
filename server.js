@@ -8,6 +8,7 @@ const morgan = require('morgan');
 const winston = require('winston');
 require('dotenv').config();
 
+const fs = require('fs');
 const connectDB = require('./config/db');
 
 const Database = require('./database');
@@ -18,6 +19,9 @@ const serviceRoutes = require('./routes/services');
 const webhookRoutes = require('./routes/webhooks');
 const paymentRoutes = require('./routes/payments');
 const adminRoutes = require('./routes/admin');
+const legacyApiRoutes = require('./routes/legacyApi');
+const { startSweeper } = require('./services/lifecycle');
+const { startBot } = require('./services/telegramBot');
 
 // Logger setup
 const logger = winston.createLogger({
@@ -53,7 +57,20 @@ const db = new Database();
 app.use(morgan('combined', { stream: { write: message => logger.info(message.trim()) } }));
 
 // Security middleware
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://telegram.org"],
+      scriptSrcAttr: ["'unsafe-inline'"],
+      styleSrc: ["'self'", "https:", "'unsafe-inline'"],
+      fontSrc: ["'self'", "https:", "data:"],
+      imgSrc: ["'self'", "data:", "https://flagcdn.com"],
+      connectSrc: ["'self'", "ws:", "wss:"],
+      upgradeInsecureRequests: null
+    }
+  }
+}));
 app.use(cors());
 
 // Rate limiting
@@ -88,35 +105,22 @@ app.use('/api/services', serviceRoutes);
 app.use('/api/webhooks', webhookRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/stubs', legacyApiRoutes);
 
-// App routes
-app.get('/', (req, res) => {
-  res.sendFile(__dirname + '/public/app.html');
-});
+// App routes — never cache HTML pages so users always get the latest version
+const sendPage = (res, file) => {
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(__dirname + '/public/' + file);
+};
 
-app.get('/app', (req, res) => {
-  res.sendFile(__dirname + '/public/app.html');
-});
-
-app.get('/app/', (req, res) => {
-  res.sendFile(__dirname + '/public/app.html');
-});
-
-app.get('/dashboard', (req, res) => {
-  res.sendFile(__dirname + '/public/dashboard.html');
-});
-
-app.get('/admin', (req, res) => {
-  res.sendFile(__dirname + '/public/admin.html');
-});
-
-app.get('/app/funds', (req, res) => {
-  res.sendFile(__dirname + '/public/funds.html');
-});
-
-app.get('/app/create-account', (req, res) => {
-  res.sendFile(__dirname + '/public/create-account.html');
-});
+app.get('/', (req, res) => sendPage(res, 'app.html'));
+app.get('/app', (req, res) => sendPage(res, 'app.html'));
+app.get('/app/', (req, res) => sendPage(res, 'app.html'));
+app.get('/dashboard', (req, res) => sendPage(res, 'dashboard.html'));
+app.get('/admin', (req, res) => sendPage(res, 'admin.html'));
+app.get('/app/funds', (req, res) => sendPage(res, 'funds.html'));
+app.get('/app/create-account', (req, res) => sendPage(res, 'create-account.html'));
+app.get('/reset-password', (req, res) => sendPage(res, 'reset-password.html'));
 
 // Health check
 app.get('/api/public/numbers', async (req, res) => {
@@ -181,6 +185,22 @@ const startServer = async () => {
     logger.info(`🚀 TempSMS Pro running on port ${PORT}`);
     logger.info(`📱 Access: http://localhost:${PORT}`);
     logger.info(`🔌 WebSocket enabled for real-time updates`);
+    startSweeper(io, logger);
+    startBot(logger);
+
+    // Optional HTTPS listener (Telegram Mini Apps + secure access)
+    if (process.env.TLS_CERT && process.env.TLS_KEY &&
+        fs.existsSync(process.env.TLS_CERT) && fs.existsSync(process.env.TLS_KEY)) {
+      const https = require('https');
+      const tlsServer = https.createServer({
+        cert: fs.readFileSync(process.env.TLS_CERT),
+        key: fs.readFileSync(process.env.TLS_KEY)
+      }, app);
+      io.attach(tlsServer);
+      tlsServer.listen(process.env.TLS_PORT || 8443, () => {
+        logger.info(`🔐 HTTPS enabled on port ${process.env.TLS_PORT || 8443}`);
+      });
+    }
   });
 };
 

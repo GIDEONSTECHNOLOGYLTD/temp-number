@@ -4,6 +4,15 @@ const { body, validationResult } = require('express-validator');
 const Database = require('../database');
 const SMSGateway = require('../sms-gateway');
 const { authenticateToken } = require('./auth');
+const { getBestProvider } = require('../providers');
+const User = require('../models/User');
+const Activation = require('../models/Activation');
+const PhoneNumber = require('../models/PhoneNumber');
+
+const COUNTRY_NAMES = {
+  US: 'United States', GB: 'United Kingdom', CA: 'Canada',
+  DE: 'Germany', FR: 'France', AU: 'Australia'
+};
 
 const router = express.Router();
 const db = new Database();
@@ -27,12 +36,6 @@ router.post('/', authenticateToken, [
 
     logger.info(`New activation request: ${serviceId} for ${countryId} by user ${userId}`);
 
-    // Get user and check balance
-    const user = await db.getUserById(userId);
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
     // Get service price
     const services = await db.getServices();
     const service = services.find(s => s.id === serviceId);
@@ -40,29 +43,146 @@ router.post('/', authenticateToken, [
       return res.status(404).json({ error: 'Service not found' });
     }
 
-    // Check if user has sufficient balance
-    if (user.balance < service.price) {
-      return res.status(402).json({ 
-        error: 'Insufficient balance',
-        required: service.price,
-        current: user.balance
+    const provider = await getBestProvider(false);
+
+    if (!provider) {
+      await refundUser('no funded SIM-backed provider');
+      return res.status(502).json({
+        error: '5SIM is not funded. We stopped using Twilio for activations because those numbers are often rejected by WhatsApp/Telegram. Top up 5SIM to resume real activations.'
       });
     }
 
-    // Get available phone numbers for the country
-    const phoneNumbers = await db.getPhoneNumbers(countryId);
-    if (phoneNumbers.length === 0) {
-      return res.status(404).json({ error: 'No available numbers for this country' });
+    // Static pool availability only matters in simulation mode —
+    // a real provider purchases fresh numbers on demand.
+    let availableNumbers = [];
+    if (!provider) {
+      const phoneNumbers = await db.getPhoneNumbers(countryId);
+      const busyIds = await Activation.distinct('phone_number_id', {
+        status: { $in: ['smsRequested', 'retryRequested'] },
+        expires_at: { $gt: new Date() }
+      });
+      availableNumbers = phoneNumbers.filter(p => !busyIds.some(b => String(b) === String(p.id)));
+      if (availableNumbers.length === 0) {
+        return res.status(404).json({ error: 'No available numbers for this country' });
+      }
     }
 
-    // Select a random available number
-    const selectedNumber = phoneNumbers[Math.floor(Math.random() * phoneNumbers.length)];
+    // Atomically deduct balance only if sufficient funds (prevents double-spend race)
+    const user = await User.findOneAndUpdate(
+      { _id: userId, balance: { $gte: service.price } },
+      { $inc: { balance: -service.price } },
+      { new: true }
+    );
+    if (!user) {
+      const existing = await db.getUserById(userId);
+      if (!existing) return res.status(404).json({ error: 'User not found' });
+      return res.status(402).json({
+        error: 'Insufficient balance',
+        required: service.price,
+        current: existing.balance
+      });
+    }
+    const newBalance = user.balance;
 
-    // Deduct balance
-    const newBalance = user.balance - service.price;
-    await db.updateUserBalance(userId, newBalance);
+    const refundUser = async (reason) => {
+      await User.updateOne({ _id: userId }, { $inc: { balance: service.price } });
+      await db.addTransaction({
+        id: uuidv4(),
+        user_id: userId,
+        type: 'refund',
+        amount: service.price,
+        description: `Refund: ${reason}`,
+        status: 'completed'
+      });
+    };
 
-    // Record transaction
+    if (provider) {
+      // ── Real provider flow: reuse an idle pool number or buy one, SMS arrives via webhook ──
+      try {
+        const busyPhoneIds = await Activation.distinct('phone_number_id', {
+          status: { $in: ['smsRequested', 'retryRequested'] },
+          expires_at: { $gt: new Date() }
+        });
+
+        // A number that already delivered a code for THIS service is burned for it
+        // (e.g. WhatsApp won't send a fresh registration code to a registered number).
+        // It can still be sold for OTHER services.
+        const burnedForServiceIds = await Activation.distinct('phone_number_id', {
+          service_id: serviceId,
+          status: 'smsReceived'
+        });
+
+        const excludedIds = [...new Set([...busyPhoneIds.map(String), ...burnedForServiceIds.map(String)])];
+        const excludedDocs = await PhoneNumber.find({ _id: { $in: excludedIds } }).lean();
+        const excludedNumbers = excludedDocs.map(p => p.number);
+
+        const purchase = await provider.acquireNumber(countryId, excludedNumbers, serviceId);
+        const cc = countryId.toUpperCase();
+
+        let phoneDoc = await PhoneNumber.findOne({ number: purchase.number });
+        if (!phoneDoc) {
+          phoneDoc = await PhoneNumber.create({
+            _id: uuidv4(),
+            number: purchase.number,
+            country_code: cc,
+            country_name: COUNTRY_NAMES[cc] || cc,
+            is_active: true,
+            provider: purchase.provider,
+            provider_sid: purchase.providerOrderId
+          });
+        } else if (!phoneDoc.is_active || phoneDoc.provider === 'pool') {
+          phoneDoc.is_active = true;
+          phoneDoc.provider = purchase.provider;
+          phoneDoc.provider_sid = purchase.providerOrderId;
+          await phoneDoc.save();
+        }
+
+        const id = uuidv4();
+        const expires_at = new Date(Date.now() + 15 * 60 * 1000);
+        await Activation.create({
+          _id: id,
+          user_id: userId,
+          phone_number_id: phoneDoc._id,
+          service_id: serviceId,
+          expires_at,
+          provider: purchase.provider,
+          provider_order_id: purchase.providerOrderId,
+          price: service.price
+        });
+
+        await db.addTransaction({
+          id: uuidv4(),
+          user_id: userId,
+          type: 'purchase',
+          amount: -service.price,
+          description: `Purchased ${service.name} number (${purchase.provider})`,
+          status: 'completed'
+        });
+
+        logger.info(`Activation ${id}: bought ${purchase.number} via ${purchase.provider} for user ${userId}`);
+
+        return res.json({
+          id,
+          number: purchase.number,
+          status: 'smsRequested',
+          expires_at,
+          remaining_balance: newBalance
+        });
+      } catch (err) {
+        logger.error('Provider purchase failed:', err.response?.data || err.message);
+        await refundUser('number purchase failed');
+        return res.status(502).json({ error: 'Could not acquire a number right now. Your balance was not charged.' });
+      }
+    }
+
+    // ── Simulation fallback (no provider configured) ──
+    if (availableNumbers.length === 0) {
+      await refundUser('no numbers available');
+      return res.status(404).json({ error: 'No available numbers for this country. Your balance was not charged.' });
+    }
+
+    const selectedNumber = availableNumbers[Math.floor(Math.random() * availableNumbers.length)];
+
     await db.addTransaction({
       id: uuidv4(),
       user_id: userId,
@@ -72,24 +192,32 @@ router.post('/', authenticateToken, [
       status: 'completed'
     });
 
-    // Create activation
-    const activation = await db.createActivation(userId, selectedNumber.id, serviceId);
+    const id = uuidv4();
+    const expires_at = new Date(Date.now() + 15 * 60 * 1000);
+    await Activation.create({
+      _id: id,
+      user_id: userId,
+      phone_number_id: selectedNumber.id,
+      service_id: serviceId,
+      expires_at,
+      provider: 'simulation',
+      price: service.price
+    });
 
-    logger.info(`Activation created: ${activation.id} with number ${selectedNumber.number} for user ${userId}`);
+    logger.info(`Activation created (simulation): ${id} with number ${selectedNumber.number} for user ${userId}`);
 
-    // Process SMS using enhanced gateway
-    smsGateway.processSMS(activation.id, serviceId, selectedNumber.number, io).then(async (smsData) => {
-      await db.updateActivationStatus(activation.id, 'smsReceived', smsData.message, smsData.code);
-      logger.info(`SMS delivered for activation ${activation.id}: ${smsData.code}`);
+    smsGateway.processSMS(id, serviceId, selectedNumber.number, io).then(async (smsData) => {
+      await db.updateActivationStatus(id, 'smsReceived', smsData.message, smsData.code);
+      logger.info(`SMS delivered for activation ${id}: ${smsData.code}`);
     }).catch(error => {
-      logger.error(`SMS processing failed for activation ${activation.id}:`, error);
+      logger.error(`SMS processing failed for activation ${id}:`, error);
     });
 
     res.json({
-      id: activation.id,
+      id,
       number: selectedNumber.number,
       status: 'smsRequested',
-      expires_at: activation.expires_at,
+      expires_at,
       remaining_balance: newBalance
     });
 
@@ -160,6 +288,16 @@ router.post('/:activationId/retry', authenticateToken, async (req, res) => {
     // Update status to retry requested
     await db.updateActivationStatus(activationId, 'retryRequested');
 
+    // With a real provider, the user must request a resend from the target service —
+    // the SMS will arrive via webhook. Only simulate when no provider is configured.
+    if (activation.provider && activation.provider !== 'simulation') {
+      return res.json({
+        id: activationId,
+        status: 'retryRequested',
+        message: 'Request a new code in the app you are verifying. It will appear here automatically.'
+      });
+    }
+
     // Simulate new SMS after delay
     setTimeout(async () => {
       const codes = ['2468', '1357', '9753', '8642', '1928'];
@@ -178,6 +316,53 @@ router.post('/:activationId/retry', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Error retrying activation:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Cancel an activation — instant refund, number returns to the pool for reuse
+router.post('/:activationId/cancel', authenticateToken, async (req, res) => {
+  try {
+    const { activationId } = req.params;
+    const userId = req.userId;
+
+    const activation = await Activation.findOne({ _id: activationId, user_id: userId });
+    if (!activation) {
+      return res.status(404).json({ error: 'Activation not found' });
+    }
+
+    if (!['smsRequested', 'retryRequested'].includes(activation.status)) {
+      return res.status(400).json({ error: `Cannot cancel an activation with status '${activation.status}'` });
+    }
+
+    let refunded = 0;
+    if (!activation.refunded && activation.price > 0) {
+      await User.updateOne({ _id: userId }, { $inc: { balance: activation.price } });
+      await db.addTransaction({
+        id: uuidv4(),
+        user_id: userId,
+        type: 'refund',
+        amount: activation.price,
+        description: `Refund: activation cancelled (${activationId})`,
+        status: 'completed'
+      });
+      refunded = activation.price;
+    }
+
+    activation.status = 'cancelled';
+    activation.refunded = true;
+    await activation.save();
+
+    // Cancel the upstream order so the provider stops reserving it
+    if (activation.provider === 'fivesim' && activation.provider_order_id) {
+      const provider = await getBestProvider(false);
+      provider?.cancelOrder?.(activation.provider_order_id).catch(() => {});
+    }
+
+    const user = await db.getUserById(userId);
+    res.json({ success: true, status: 'cancelled', refunded, balance: user.balance });
+  } catch (error) {
+    console.error('Error cancelling activation:', error);
+    res.status(500).json({ error: 'Failed to cancel activation' });
   }
 });
 

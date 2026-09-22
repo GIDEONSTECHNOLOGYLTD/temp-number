@@ -4,6 +4,33 @@ const Database = require('../database');
 const router = express.Router();
 const db = new Database();
 
+// Public success-rate stats per service — the transparency competitors lack.
+// rate = delivered codes / completed attempts (cancelled before delivery still counts as attempt)
+router.get('/stats', async (req, res) => {
+  try {
+    const Activation = require('../models/Activation');
+    const rows = await Activation.aggregate([
+      { $group: {
+        _id: '$service_id',
+        total: { $sum: 1 },
+        received: { $sum: { $cond: [{ $eq: ['$status', 'smsReceived'] }, 1, 0] } }
+      } }
+    ]);
+    const stats = {};
+    for (const r of rows) {
+      stats[r._id] = {
+        total: r.total,
+        received: r.received,
+        rate: r.total > 0 ? Math.round((r.received / r.total) * 100) : null
+      };
+    }
+    res.json(stats);
+  } catch (error) {
+    console.error('Error getting stats:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // Get all services
 router.get('/', async (req, res) => {
   try {

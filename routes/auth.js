@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const rateLimit = require('express-rate-limit');
 const { body, validationResult } = require('express-validator');
 const { v4: uuidv4 } = require('uuid');
 const User = require('../models/User');
@@ -10,6 +11,14 @@ const { sendVerificationEmail, sendPasswordResetEmail } = require('../config/ema
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
+const authLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 20,
+  message: { error: 'Too many attempts. Please try again in 5 minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
 const SALT_ROUNDS = 10;
 const ACCESS_TOKEN_EXPIRY = '15m';
 const REFRESH_TOKEN_DAYS = 30;
@@ -28,6 +37,9 @@ async function issueRefreshToken(userId) {
   await RefreshToken.create({ user_id: userId, token, expires_at });
   return token;
 }
+
+// Apply rate limit to all /api/auth routes (register, login, refresh, reset, telegram)
+router.use(authLimiter);
 
 // ── Register ─────────────────────────────────────────────────────────────────
 router.post('/register', [
@@ -92,6 +104,56 @@ router.post('/login', [
   } catch (error) {
     console.error('Login error:', error);
     res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+// ── Telegram Mini App auto-login ──────────────────────────────────────────────
+// Validates Telegram WebApp initData (HMAC-SHA256 with bot token), then
+// finds or creates the account keyed by Telegram user ID.
+router.post('/telegram', async (req, res) => {
+  try {
+    const { initData } = req.body;
+    const botToken = process.env.TELEGRAM_BOT_TOKEN;
+    if (!botToken) return res.status(503).json({ error: 'Telegram login not enabled' });
+    if (!initData) return res.status(400).json({ error: 'initData required' });
+
+    const params = new URLSearchParams(initData);
+    const hash = params.get('hash');
+    params.delete('hash');
+    const dataCheckString = [...params.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n');
+
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+    const computed = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+    if (computed !== hash) return res.status(401).json({ error: 'Invalid Telegram signature' });
+
+    const tgUser = JSON.parse(params.get('user') || '{}');
+    if (!tgUser.id) return res.status(400).json({ error: 'No Telegram user in initData' });
+
+    let user = await User.findOne({ telegramId: String(tgUser.id) });
+    if (!user) {
+      const name = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || tgUser.username || `tg_${tgUser.id}`;
+      const password_hash = await bcrypt.hash(uuidv4(), SALT_ROUNDS); // random password; TG identity is the auth
+      user = await User.create({
+        _id: uuidv4(),
+        email: `tg_${tgUser.id}@telegram.tempsms.local`,
+        password_hash,
+        name,
+        balance: 0,
+        isVerified: true,
+        telegramId: String(tgUser.id)
+      });
+    }
+    if (user.isBanned) return res.status(403).json({ error: 'Account suspended' });
+
+    const accessToken = signAccessToken(user);
+    const refreshToken = await issueRefreshToken(user._id);
+    res.json({ accessToken, refreshToken, user: { id: user._id, name: user.name, balance: user.balance, isAdmin: user.isAdmin } });
+  } catch (error) {
+    console.error('Telegram login error:', error);
+    res.status(500).json({ error: 'Telegram login failed' });
   }
 });
 

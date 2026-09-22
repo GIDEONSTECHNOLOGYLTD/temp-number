@@ -51,20 +51,25 @@ router.get('/paystack/verify/:reference', async (req, res) => {
     if (data.data.status !== 'success') return res.redirect('/app/funds?status=failed');
 
     const { userId, amountUSD } = data.data.metadata;
-    const user = await User.findByIdAndUpdate(
-      userId,
-      { $inc: { balance: parseFloat(amountUSD) } },
-      { new: true }
-    );
 
-    await Transaction.create({
-      _id: uuidv4(),
-      user_id: userId,
-      type: 'deposit',
-      amount: parseFloat(amountUSD),
-      description: `Paystack deposit - ref: ${reference}`,
-      status: 'completed'
-    });
+    // Idempotency: never credit the same reference twice (webhook may have already credited)
+    const already = await Transaction.findOne({ description: { $regex: reference } });
+    if (!already) {
+      await User.findByIdAndUpdate(
+        userId,
+        { $inc: { balance: parseFloat(amountUSD) } },
+        { new: true }
+      );
+
+      await Transaction.create({
+        _id: uuidv4(),
+        user_id: userId,
+        type: 'deposit',
+        amount: parseFloat(amountUSD),
+        description: `Paystack deposit - ref: ${reference}`,
+        status: 'completed'
+      });
+    }
 
     res.redirect('/app/funds?status=success');
   } catch (error) {
@@ -172,11 +177,18 @@ router.get('/crypto/status/:paymentId', authenticateToken, async (req, res) => {
 router.post('/crypto/webhook', async (req, res) => {
   try {
     const sig = req.headers['x-nowpayments-sig'];
+
+    // Fail closed: if no IPN secret is configured, reject all webhooks
+    if (!process.env.NOWPAYMENTS_IPN_SECRET) {
+      console.error('NOWPayments webhook received but NOWPAYMENTS_IPN_SECRET is not configured');
+      return res.status(503).send('Webhook not configured');
+    }
+
     const sorted = JSON.stringify(req.body, Object.keys(req.body).sort());
-    const expected = crypto.createHmac('sha512', process.env.NOWPAYMENTS_IPN_SECRET || '')
+    const expected = crypto.createHmac('sha512', process.env.NOWPAYMENTS_IPN_SECRET)
       .update(sorted).digest('hex');
 
-    if (process.env.NOWPAYMENTS_IPN_SECRET && sig !== expected) {
+    if (sig !== expected) {
       return res.status(401).send('Invalid signature');
     }
 
@@ -199,6 +211,54 @@ router.post('/crypto/webhook', async (req, res) => {
   } catch (error) {
     console.error('Crypto webhook error:', error);
     res.sendStatus(500);
+  }
+});
+
+// ── Manual Crypto Deposit (admin wallet) ─────────────────────────────────────
+
+const MANUAL_CRYPTO = {
+  bitcoin: process.env.MANUAL_CRYPTO_BTC,
+  ethereum: process.env.MANUAL_CRYPTO_ETH,
+  usdt_erc20: process.env.MANUAL_CRYPTO_USDT_ERC20,
+  avax: process.env.MANUAL_CRYPTO_AVAX,
+  pol: process.env.MANUAL_CRYPTO_POL,
+  usdt_polygon: process.env.MANUAL_CRYPTO_USDT_POLYGON
+};
+
+router.get('/crypto/address/:currency', authenticateToken, async (req, res) => {
+  try {
+    const currency = (req.params.currency || '').toLowerCase();
+    const address = MANUAL_CRYPTO[currency];
+    if (!address) return res.status(400).json({ error: 'Manual address not configured for this currency' });
+    res.json({ currency, address });
+  } catch (error) {
+    res.status(500).json({ error: 'Could not load crypto address' });
+  }
+});
+
+router.post('/crypto/manual', authenticateToken, async (req, res) => {
+  try {
+    const { amount, currency, txid } = req.body;
+    if (!amount || amount < 1) return res.status(400).json({ error: 'Minimum deposit is $1' });
+    if (!MANUAL_CRYPTO[(currency || '').toLowerCase()]) return res.status(400).json({ error: 'Unsupported currency' });
+    if (!txid || txid.length < 8) return res.status(400).json({ error: 'Valid transaction ID is required' });
+
+    const user = await User.findById(req.userId).lean();
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    await Transaction.create({
+      _id: uuidv4(),
+      user_id: req.userId,
+      type: 'crypto_manual_pending',
+      amount: parseFloat(amount),
+      description: `Manual ${currency.toUpperCase()} deposit - txid: ${txid}`,
+      status: 'pending'
+    });
+
+    res.json({ success: true, message: 'Deposit submitted. It will be credited after confirmation.' });
+  } catch (error) {
+    console.error('Manual crypto deposit error:', error.message);
+    res.status(500).json({ error: 'Failed to submit deposit' });
   }
 });
 

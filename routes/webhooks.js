@@ -1,6 +1,7 @@
 const express = require('express');
 const SMSGateway = require('../sms-gateway');
 const Database = require('../database');
+const { getBestProvider } = require('../providers');
 
 const router = express.Router();
 const db = new Database();
@@ -9,6 +10,18 @@ const smsGateway = new SMSGateway();
 // Twilio webhook endpoint
 router.post('/twilio', async (req, res) => {
   try {
+    const provider = await getBestProvider();
+
+    // Verify the request genuinely came from Twilio when credentials are configured
+    if (provider && provider.name === 'twilio') {
+      const url = `${process.env.APP_URL}/api/webhooks/twilio`;
+      const signature = req.headers['x-twilio-signature'];
+      if (!provider.validateSignature(url, req.body, signature)) {
+        req.logger.warn('Twilio webhook rejected: invalid signature');
+        return res.status(403).send('Forbidden');
+      }
+    }
+
     const smsData = smsGateway.processTwilioWebhook(req.body);
     
     // Find activation by phone number
@@ -27,11 +40,12 @@ router.post('/twilio', async (req, res) => {
         await db.updateActivationStatus(activation.id, 'smsReceived', smsData.body, code);
         
         // Emit via WebSocket
-        req.io.to(`activation-${activation.id}`).emit('sms-received', {
+        req.io.to(`activation-${activation.id}`).emit('activation-sms', {
           id: activation.id,
-          status: 'smsReceived',
+          from: smsData.from || activation.service_id,
           message: smsData.body,
-          code: code
+          code,
+          timestamp: new Date().toISOString()
         });
         
         req.logger.info(`Real SMS processed for activation ${activation.id}`);
@@ -73,11 +87,12 @@ router.post('/vonage', async (req, res) => {
         
         await db.updateActivationStatus(activation.id, 'smsReceived', smsData.body, code);
         
-        req.io.to(`activation-${activation.id}`).emit('sms-received', {
+        req.io.to(`activation-${activation.id}`).emit('activation-sms', {
           id: activation.id,
-          status: 'smsReceived',
+          from: smsData.from || activation.service_id,
           message: smsData.body,
-          code: code
+          code,
+          timestamp: new Date().toISOString()
         });
         
         req.logger.info(`Real SMS processed for activation ${activation.id}`);

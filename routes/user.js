@@ -19,6 +19,7 @@ router.get('/profile', authenticateToken, async (req, res) => {
       email: user.email,
       name: user.name,
       balance: user.balance,
+      apiKey: user.apiKey,
       created_at: user.created_at
     });
   } catch (error) {

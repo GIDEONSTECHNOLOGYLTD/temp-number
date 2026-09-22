@@ -9,6 +9,10 @@ const activationSchema = new mongoose.Schema({
   status: { type: String, default: 'smsRequested' },
   message: { type: String, default: null },
   code: { type: String, default: null },
+  provider: { type: String, default: 'simulation' },
+  provider_order_id: { type: String, default: null },
+  price: { type: Number, default: 0 },
+  refunded: { type: Boolean, default: false },
   created_at: { type: Date, default: Date.now },
   expires_at: { type: Date }
 }, { _id: false, versionKey: false });

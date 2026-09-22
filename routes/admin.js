@@ -7,6 +7,8 @@ const Activation = require('../models/Activation');
 const PhoneNumber = require('../models/PhoneNumber');
 const Service = require('../models/Service');
 
+const { getBestProvider, TwilioProvider } = require('../providers');
+
 const router = express.Router();
 
 function adminAuth(req, res, next) {
@@ -54,6 +56,120 @@ router.get('/stats', adminAuth, async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch stats' });
+  }
+});
+
+// ── Provider (Twilio) ─────────────────────────────────────────────────────────
+
+// Live provider status: balance, owned numbers with busy state, cost & margin
+router.get('/provider/status', adminAuth, async (req, res) => {
+  try {
+    const provider = await getBestProvider();
+    if (!provider) return res.json({ configured: false, provider: 'simulation' });
+
+    const [balanceInfo, owned, usage, busyPhoneIds, revenue, smsReceivedCount] = await Promise.all([
+      provider.getBalance(),
+      provider.listOwnedNumbers(),
+      provider.getUsage().catch(() => ({ records: [], total: 0 })),
+      Activation.distinct('phone_number_id', {
+        status: { $in: ['smsRequested', 'retryRequested'] },
+        expires_at: { $gt: new Date() }
+      }),
+      Transaction.aggregate([
+        { $match: { type: 'purchase', status: 'completed' } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]),
+      Activation.countDocuments({ status: 'smsReceived', provider: provider.name })
+    ]);
+
+    const busyDocs = await PhoneNumber.find({ _id: { $in: busyPhoneIds } }).lean();
+    const busyNumbers = busyDocs.map(p => p.number);
+
+    // Cost model: fixed monthly per number + per inbound SMS
+    const monthlyNumberCost = owned.length * provider.numberCostUsd;
+    const smsCost = smsReceivedCount * provider.smsCostUsd;
+    const totalCost = monthlyNumberCost + smsCost;
+    const totalRevenue = Math.abs(revenue[0]?.total || 0);
+
+    res.json({
+      configured: true,
+      provider: provider.name,
+      balance: balanceInfo.balance,
+      currency: balanceInfo.currency,
+      maxPoolSize: provider.maxPoolSize,
+      usage,
+      numbers: owned.map(n => ({ ...n, busy: busyNumbers.includes(n.number) })),
+      economics: {
+        monthlyNumberCost: parseFloat(monthlyNumberCost.toFixed(2)),
+        smsCost: parseFloat(smsCost.toFixed(4)),
+        totalCost: parseFloat(totalCost.toFixed(2)),
+        totalRevenue: parseFloat(totalRevenue.toFixed(2)),
+        grossMargin: parseFloat((totalRevenue - totalCost).toFixed(2)),
+        // Activations per number per month needed to break even
+        breakEvenPerNumber: owned.length ? Math.ceil(provider.numberCostUsd / 0.65) : 0
+      }
+    });
+  } catch (error) {
+    console.error('Provider status error:', error.message);
+    res.status(500).json({ error: 'Failed to fetch provider status' });
+  }
+});
+
+// Sync Twilio-owned numbers into the local pool (e.g. pre-existing numbers)
+router.post('/provider/sync', adminAuth, async (req, res) => {
+  try {
+    const provider = await getBestProvider();
+    if (!provider) return res.status(400).json({ error: 'No provider configured' });
+
+    const owned = await provider.listOwnedNumbers();
+    let added = 0;
+    for (const n of owned) {
+      if (!n.smsEnabled) continue;
+      const exists = await PhoneNumber.findOne({ number: n.number });
+      if (!exists) {
+        await PhoneNumber.create({
+          _id: uuidv4(),
+          number: n.number,
+          country_code: n.country,
+          country_name: n.country,
+          is_active: true,
+          provider: provider.name,
+          provider_sid: n.sid
+        });
+        added++;
+      }
+    }
+    res.json({ success: true, synced: owned.length, added });
+  } catch (error) {
+    res.status(500).json({ error: 'Sync failed' });
+  }
+});
+
+// Manually buy a new pool number for a country
+router.post('/provider/buy', adminAuth, async (req, res) => {
+  try {
+    const provider = await getBestProvider();
+    if (!provider) return res.status(400).json({ error: 'No provider configured' });
+
+    const country = (req.body.country || 'US').toUpperCase();
+    const purchase = await provider.acquireNumber(country, []);
+    res.json({ success: true, number: purchase.number, sid: purchase.providerOrderId, reused: !!purchase.reused });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Release (delete) a number from the Twilio account — stops its monthly charge
+router.post('/provider/numbers/:sid/release', adminAuth, async (req, res) => {
+  try {
+    const provider = await getBestProvider();
+    if (!provider) return res.status(400).json({ error: 'No provider configured' });
+
+    await provider.release(req.params.sid);
+    await PhoneNumber.updateOne({ provider_sid: req.params.sid }, { $set: { is_active: false } });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: 'Release failed' });
   }
 });
 
@@ -196,6 +312,60 @@ router.put('/services/:id', adminAuth, async (req, res) => {
   }
 });
 
+// ── Manual Crypto Deposits ────────────────────────────────────────────────────
+
+// List pending manual crypto deposits
+router.get('/crypto-pending', adminAuth, async (req, res) => {
+  try {
+    const pending = await Transaction.find({ type: 'crypto_manual_pending', status: 'pending' })
+      .sort({ created_at: -1 })
+      .lean();
+    const users = await User.find({ _id: { $in: pending.map(p => p.user_id) } }).select('email name').lean();
+    const byUser = Object.fromEntries(users.map(u => [u._id, u]));
+    res.json(pending.map(p => ({
+      id: p._id,
+      user: byUser[p.user_id] || { email: 'Unknown' },
+      amount: p.amount,
+      description: p.description,
+      created_at: p.created_at,
+      status: p.status
+    })));
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch pending deposits' });
+  }
+});
+
+// Confirm a manual crypto deposit and credit the user
+router.post('/crypto-pending/:id/confirm', adminAuth, async (req, res) => {
+  try {
+    const tx = await Transaction.findOne({ _id: req.params.id, type: 'crypto_manual_pending', status: 'pending' });
+    if (!tx) return res.status(404).json({ error: 'Pending deposit not found' });
+
+    await User.updateOne({ _id: tx.user_id }, { $inc: { balance: tx.amount } });
+    tx.status = 'completed';
+    tx.description = tx.description.replace(' - txid:', ' confirmed - txid:');
+    await tx.save();
+
+    res.json({ success: true, credited: tx.amount, user_id: tx.user_id });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to confirm deposit' });
+  }
+});
+
+// Reject a manual crypto deposit
+router.post('/crypto-pending/:id/reject', adminAuth, async (req, res) => {
+  try {
+    const tx = await Transaction.findOne({ _id: req.params.id, type: 'crypto_manual_pending', status: 'pending' });
+    if (!tx) return res.status(404).json({ error: 'Pending deposit not found' });
+
+    tx.status = 'rejected';
+    await tx.save();
+    res.json({ success: true, rejected: tx._id });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to reject deposit' });
+  }
+});
+
 // ── Activations ───────────────────────────────────────────────────────────────
 router.get('/activations', adminAuth, async (req, res) => {
   try {
@@ -233,6 +403,55 @@ router.get('/activations', adminAuth, async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch activations' });
+  }
+});
+
+// ── Release all idle Twilio numbers to stop monthly billing ───────────────────
+
+router.post('/provider/release-idle-twilio', adminAuth, async (req, res) => {
+  try {
+    const activeIds = await Activation.distinct('phone_number_id', {
+      status: { $in: ['smsRequested', 'retryRequested'] },
+      expires_at: { $gt: new Date() }
+    });
+
+    const twilioNumbers = await PhoneNumber.find({
+      provider: 'twilio',
+      is_active: true,
+      _id: { $nin: activeIds }
+    }).lean();
+
+    if (twilioNumbers.length === 0) return res.json({ released: 0, message: 'No idle Twilio numbers to release' });
+
+    const provider = new TwilioProvider();
+    let released = 0;
+    for (const n of twilioNumbers) {
+      try {
+        await provider.release(n.provider_sid);
+        await PhoneNumber.updateOne({ _id: n._id }, { $set: { is_active: false } });
+        released++;
+      } catch (err) {
+        console.error(`Failed to release ${n.number}:`, err.message);
+      }
+    }
+
+    res.json({ released, message: `Released ${released} idle Twilio number(s)` });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to release Twilio numbers' });
+  }
+});
+
+// ── 5SIM status ───────────────────────────────────────────────────────────────
+
+router.get('/provider/fivesim-status', adminAuth, async (req, res) => {
+  try {
+    const FiveSimProvider = require('../providers/fivesim');
+    const fivesim = new FiveSimProvider();
+    if (!fivesim.configured) return res.json({ configured: false });
+    const { balance, currency } = await fivesim.getBalance();
+    res.json({ configured: true, balance, currency, activeForActivations: balance > 0 });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch 5SIM status' });
   }
 });
 

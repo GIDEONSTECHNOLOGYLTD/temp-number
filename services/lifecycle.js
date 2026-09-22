@@ -1,0 +1,119 @@
+const { v4: uuidv4 } = require('uuid');
+const Activation = require('../models/Activation');
+const User = require('../models/User');
+const Transaction = require('../models/Transaction');
+
+// Refund a single activation if it never received an SMS
+async function refundActivation(activation, io, logger) {
+  if (activation.refunded || !activation.price || activation.price <= 0) return;
+
+  await User.updateOne({ _id: activation.user_id }, { $inc: { balance: activation.price } });
+  await Transaction.create({
+    _id: uuidv4(),
+    user_id: activation.user_id,
+    type: 'refund',
+    amount: activation.price,
+    description: `Auto-refund: no SMS received (activation ${activation._id})`,
+    status: 'completed'
+  });
+  await Activation.updateOne({ _id: activation._id }, { $set: { refunded: true } });
+
+  logger?.info(`Refunded $${activation.price} to user ${activation.user_id} (activation ${activation._id})`);
+}
+
+// Expire stale activations: refund the user, notify the client.
+// Numbers are NOT released — they stay in the pool and get reused by future
+// activations (this is what makes the unit economics profitable).
+async function sweepExpired(io, logger) {
+  const expired = await Activation.find({
+    status: { $in: ['smsRequested', 'retryRequested'] },
+    expires_at: { $lt: new Date() }
+  }).lean();
+
+  for (const activation of expired) {
+    try {
+      await refundActivation(activation, io, logger);
+      await Activation.updateOne({ _id: activation._id }, { $set: { status: 'expired' } });
+
+      io?.to(`activation-${activation._id}`).emit('activation-expired', {
+        id: activation._id,
+        status: 'expired',
+        refunded: activation.price > 0
+      });
+    } catch (err) {
+      logger?.error(`Sweep failed for activation ${activation._id}:`, err.message);
+    }
+  }
+}
+
+// Poll active 5sim orders for incoming SMS (5sim has no webhooks).
+// On RECEIVED: complete the activation, push the code over WebSocket, finish the order.
+async function pollFiveSimOrders(io, logger) {
+  const { FiveSimProvider } = require('../providers');
+  const provider = new FiveSimProvider();
+  if (!provider.configured) return;
+
+  const active = await Activation.find({
+    provider: 'fivesim',
+    status: { $in: ['smsRequested', 'retryRequested'] },
+    expires_at: { $gt: new Date() }
+  });
+
+  for (const activation of active) {
+    try {
+      const order = await provider.checkOrder(activation.provider_order_id);
+      if (order.status === 'RECEIVED' && order.code) {
+        activation.status = 'smsReceived';
+        activation.code = order.code;
+        activation.message = order.text || `Your code: ${order.code}`;
+        await activation.save();
+
+        io?.to(`activation-${activation._id}`).emit('activation-sms', {
+          id: activation._id,
+          from: order.sender || activation.service_id,
+          message: activation.message,
+          code: order.code,
+          timestamp: new Date().toISOString()
+        });
+
+        await provider.finishOrder(activation.provider_order_id).catch(() => {});
+        logger?.info(`5sim SMS received for activation ${activation._id}: code ${order.code}`);
+      }
+    } catch (err) {
+      logger?.error(`5sim poll failed for ${activation.provider_order_id}:`, err.message);
+    }
+  }
+}
+
+async function sweepCryptoDeposits(logger) {
+  try {
+    const stale = await Transaction.find({
+      type: 'crypto_manual_pending',
+      status: 'pending',
+      created_at: { $lt: new Date(Date.now() - 24 * 60 * 60 * 1000) }
+    });
+    for (const tx of stale) {
+      tx.status = 'expired';
+      await tx.save();
+      logger?.info(`Expired stale manual crypto deposit ${tx._id}`);
+    }
+  } catch (err) {
+    logger?.error('Crypto deposit sweep error:', err.message);
+  }
+}
+
+function startSweeper(io, logger, intervalMs = 60000) {
+  setInterval(() => {
+    sweepExpired(io, logger).catch(err => logger?.error('Sweeper error:', err.message));
+  }, intervalMs);
+  setInterval(() => {
+    pollFiveSimOrders(io, logger).catch(err => logger?.error('5sim poller error:', err.message));
+  }, 20000);
+  setInterval(() => {
+    sweepCryptoDeposits(logger).catch(err => logger?.error('Crypto sweep error:', err.message));
+  }, 15 * 60 * 1000);
+  logger?.info('Activation lifecycle sweeper started');
+}
+
+module.exports = { startSweeper, sweepExpired, refundActivation, pollFiveSimOrders };
+

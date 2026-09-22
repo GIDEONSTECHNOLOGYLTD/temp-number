@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "TempSMS Pro",
+    "slug": "tempsms-pro",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0f172a",
+    "splash": {
+      "backgroundColor": "#0f172a"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "xyz.byteburst.tempsms"
+    },
+    "android": {
+      "package": "xyz.byteburst.tempsms",
+      "usesCleartextTraffic": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#0f172a"
+      }
+    },
+    "extra": {
+      "apiUrl": "http://144.172.119.113:3001"
+    }
+  }
+}

@@ -946,6 +946,10 @@
                             </div>
                         </div>
 
+                        <div class="form-group" id="forgotGroup" style="display:none;text-align:right">
+                            <a href="#" onclick="forgotPassword();return false;" style="font-size:13px;color:var(--primary-light);text-decoration:none;font-weight:600">Forgot password?</a>
+                        </div>
+
                         <div class="form-group">
                             <label class="checkbox-wrapper">
                                 <input type="checkbox" id="terms" required>
@@ -1058,125 +1062,23 @@
     <!-- Toast Container -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="auth-script.js"></script>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="/telegram-app.js?v=3"></script>
+    <script src="/auth-script.js?v=3"></script>
     <script>
-        // Tab switching
+        // Tab switching (login/register mode toggle lives in auth-script.js as switchToLogin)
         function switchTab(tab) {
             document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
             document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
-            
+
             document.querySelector(`[data-tab="${tab}"]`).classList.add('active');
             document.getElementById(`${tab}-tab`).classList.add('active');
         }
 
-        // Login/Register toggle
-        let isLoginMode = false;
-        
-        function switchToLogin() {
-            isLoginMode = !isLoginMode;
-            
-            if (!isLoginMode) {
-                // Show register
-                document.querySelector('.auth-header h2').textContent = 'Create Account';
-                document.querySelector('.auth-header p').textContent = 'Join thousands of users worldwide';
-                document.querySelector('.nav-btn').innerHTML = '<i class="fas fa-sign-in-alt"></i>Sign In';
-                document.querySelector('.auth-footer p').innerHTML = 'Already have an account? <a href="#" onclick="switchToLogin()">Sign in here</a>';
-                document.querySelector('.auth-tabs').style.display = 'flex';
-                
-                // Show register form
-                document.getElementById('email-tab').classList.add('active');
-                document.getElementById('phone-tab').classList.remove('active');
-                document.getElementById('social-tab').classList.remove('active');
-                
-                // Restore original forms
-                document.getElementById('email-tab').innerHTML = `
-                    <form id="emailForm" class="auth-form">
-                        <div class="form-group">
-                            <label class="form-label">Email Address</label>
-                            <div class="input-wrapper">
-                                <input type="email" id="email" class="form-input" placeholder="name@example.com" required>
-                                <i class="fas fa-envelope input-icon"></i>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Password</label>
-                            <div class="input-wrapper">
-                                <input type="password" id="password" class="form-input" placeholder="Create a strong password" required>
-                                <i class="fas fa-lock input-icon"></i>
-                            </div>
-                            <div class="password-strength" id="passwordStrength"></div>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Confirm Password</label>
-                            <div class="input-wrapper">
-                                <input type="password" id="confirmPassword" class="form-input" placeholder="Confirm your password" required>
-                                <i class="fas fa-lock input-icon"></i>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label class="checkbox-wrapper">
-                                <input type="checkbox" id="terms" required>
-                                <span class="checkmark"><i class="fas fa-check"></i></span>
-                                <span class="checkbox-text">I agree to the <a href="#">Terms</a> and <a href="#">Privacy</a></span>
-                            </label>
-                        </div>
-                        <button type="submit" class="auth-btn">
-                            <i class="fas fa-user-plus"></i>Create Account
-                        </button>
-                    </form>
-                `;
-                
-                switchTab('email');
-            } else {
-                // Show login
-                document.querySelector('.auth-header h2').textContent = 'Welcome Back';
-                document.querySelector('.auth-header p').textContent = 'Sign in to access your account';
-                document.querySelector('.nav-btn').innerHTML = '<i class="fas fa-user-plus"></i>Create Account';
-                document.querySelector('.auth-footer p').innerHTML = 'Don\'t have an account? <a href="#" onclick="switchToLogin()">Create one</a>';
-                document.querySelector('.auth-tabs').style.display = 'none';
-                
-                // Hide all tabs
-                document.getElementById('email-tab').classList.add('active');
-                document.getElementById('phone-tab').classList.remove('active');
-                document.getElementById('social-tab').classList.remove('active');
-                
-                // Show login form
-                document.getElementById('email-tab').innerHTML = `
-                    <form id="loginForm" class="auth-form">
-                        <div class="form-group">
-                            <label class="form-label">Email Address</label>
-                            <div class="input-wrapper">
-                                <input type="email" id="loginEmail" class="form-input" placeholder="name@example.com" required>
-                                <i class="fas fa-envelope input-icon"></i>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Password</label>
-                            <div class="input-wrapper">
-                                <input type="password" id="loginPassword" class="form-input" placeholder="Enter your password" required>
-                                <i class="fas fa-lock input-icon"></i>
-                            </div>
-                        </div>
-                        <div class="form-group" style="display: flex; justify-content: space-between; align-items: center;">
-                            <label class="checkbox-wrapper">
-                                <input type="checkbox" id="remember">
-                                <span class="checkmark"><i class="fas fa-check"></i></span>
-                                <span class="checkbox-text">Remember me</span>
-                            </label>
-                            <a href="#" style="font-size: 13px; color: var(--primary-light); text-decoration: none;">Forgot password?</a>
-                        </div>
-                        <button type="submit" class="auth-btn">
-                            <i class="fas fa-sign-in-alt"></i>Sign In
-                        </button>
-                    </form>
-                `;
-            }
+        // /app/create-account?mode=login opens the sign-in form directly
+        if (new URLSearchParams(location.search).get('mode') === 'login' && !authManager.isLoginMode) {
+            authManager.toggleMode();
         }
-
-        // Tab click handlers
-        document.querySelectorAll('.tab-btn').forEach(btn => {
-            btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-        });
     </script>
 </body>
 </html>

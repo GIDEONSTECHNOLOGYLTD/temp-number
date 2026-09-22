@@ -13,9 +13,12 @@ const userSchema = new mongoose.Schema({
   verificationToken: { type: String, default: null },
   resetPasswordToken: { type: String, default: null },
   resetPasswordExpires: { type: Date, default: null },
+  apiKey: { type: String, default: uuidv4, unique: true },
+  telegramId: { type: String, default: null, index: true, sparse: true },
   created_at: { type: Date, default: Date.now }
 }, { _id: false, versionKey: false });
 
 userSchema.index({ isAdmin: 1 });
+userSchema.index({ apiKey: 1 });
 
 module.exports = mongoose.model('User', userSchema);

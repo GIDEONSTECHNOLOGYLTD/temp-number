@@ -230,6 +230,60 @@
             font-weight: 700;
         }
 
+        .user-menu-wrap { position: relative; }
+
+        .user-dropdown {
+            position: absolute;
+            top: calc(100% + 8px);
+            right: 0;
+            min-width: 180px;
+            background: var(--dark);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: var(--radius-lg);
+            box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+            padding: 8px;
+            z-index: 2000;
+            display: none;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .user-info {
+            padding: 10px 14px;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+            margin-bottom: 4px;
+        }
+
+        .user-info-name { font-weight: 700; font-size: 14px; color: var(--white); }
+        .user-info-balance { font-size: 12px; color: var(--success); margin-top: 2px; }
+
+        .dropdown-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 14px;
+            border-radius: 10px;
+            color: var(--white);
+            text-decoration: none;
+            font-size: 14px;
+            transition: all 0.2s ease;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            text-align: left;
+        }
+
+        .dropdown-item:hover { background: rgba(255,255,255,0.08); }
+        .logout-item { color: #ef4444; }
+        .logout-item:hover { background: rgba(239,68,68,0.12); }
+
+        @media (max-width: 480px) {
+            .user-dropdown { right: -10px; }
+            .user-menu { padding: 6px 10px; gap: 8px; }
+            .user-avatar { width: 28px; height: 28px; }
+            .user-info-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        }
+
         /* Main Container */
         .app-container {
             max-width: 1400px;
@@ -955,6 +1009,73 @@
             .activation-actions {
                 grid-template-columns: 1fr;
             }
+
+            .toast-container {
+                left: 16px;
+                right: 16px;
+                top: 80px;
+            }
+
+            .toast {
+                width: 100%;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .app-container {
+                padding: 90px 14px 30px;
+            }
+
+            .section-title {
+                font-size: 24px;
+            }
+
+            .service-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .nav-btn {
+                padding: 10px 12px;
+                font-size: 0;
+                gap: 0;
+            }
+
+            .nav-btn i {
+                font-size: 15px;
+            }
+
+            .balance-display {
+                padding: 6px 10px;
+            }
+
+            .number-value {
+                font-size: 20px;
+                word-break: break-all;
+            }
+
+            .service-card {
+                padding: 16px 10px;
+                font-size: 12px;
+                gap: 8px;
+            }
+
+            .service-icon {
+                width: 40px;
+                height: 40px;
+                font-size: 18px;
+            }
+
+            .balance-display .balance-amount {
+                font-size: 13px;
+            }
+
+            .activation-number-display {
+                padding: 20px 14px;
+            }
+
+            .history-item {
+                padding: 12px 14px;
+            }
         }
     </style>
 </head>
@@ -989,11 +1110,26 @@
                     <i class="fas fa-plus"></i>
                     Add Funds
                 </button>
-                <div class="user-menu" onclick="logout()">
-                    <div class="user-avatar">
-                        <i class="fas fa-user"></i>
+                <button class="nav-btn" id="adminNavBtn" style="display:none" onclick="window.location.href='/admin'">
+                    <i class="fas fa-shield-alt"></i>
+                    Admin
+                </button>
+                <div class="user-menu-wrap">
+                    <div class="user-menu" id="userMenuToggle" onclick="toggleUserMenu(event)">
+                        <div class="user-avatar">
+                            <i class="fas fa-user"></i>
+                        </div>
+                        <i class="fas fa-chevron-down" style="font-size: 12px; color: var(--gray-400);"></i>
                     </div>
-                    <i class="fas fa-chevron-down" style="font-size: 12px; color: var(--gray-400);"></i>
+                    <div class="user-dropdown" id="userDropdown" style="display:none">
+                        <div class="user-info">
+                            <div class="user-info-name" id="userName">User</div>
+                            <div class="user-info-balance" id="userBalanceSmall">$0.00</div>
+                        </div>
+                        <a href="/app/funds" class="dropdown-item"><i class="fas fa-plus-circle"></i> Add Funds</a>
+                        <a href="/admin" id="adminDropdownItem" class="dropdown-item" style="display:none"><i class="fas fa-shield-alt"></i> Admin Panel</a>
+                        <button class="dropdown-item logout-item" onclick="logout()"><i class="fas fa-sign-out-alt"></i> Log Out</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1152,6 +1288,35 @@
                 </div>
             </div>
         </div>
+
+        <!-- My Numbers (history) -->
+        <div class="service-section" id="historySection" style="margin-top:40px">
+            <div class="service-header">
+                <h2 class="service-title">
+                    <i class="fas fa-history"></i>
+                    My Numbers
+                </h2>
+            </div>
+            <div id="historyList" style="display:flex;flex-direction:column;gap:10px"></div>
+        </div>
+
+        <!-- Developer API -->
+        <div class="service-section" id="apiSection" style="margin-top:30px">
+            <div class="service-header">
+                <h2 class="service-title">
+                    <i class="fas fa-code"></i>
+                    Developer API
+                </h2>
+            </div>
+            <div class="history-item" style="flex-direction:column;align-items:flex-start;gap:8px">
+                <div style="font-size:13px;color:var(--gray-400)">Your API key — compatible with SMS-Activate scripts:</div>
+                <div id="apiKeyDisplay" style="font-family:monospace;font-size:13px;word-break:break-all;color:var(--primary-light)">Loading…</div>
+                <div style="font-size:12px;color:var(--gray-500);font-family:monospace;word-break:break-all">
+                    GET /stubs/handler_api.php?api_key=KEY&amp;action=getNumber&amp;service=wa&amp;country=187<br>
+                    Actions: getBalance · getPrices · getNumber · getStatus · setStatus (1/3/6/8)
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Loading Overlay -->
@@ -1166,14 +1331,46 @@
     <!-- Toast Container -->
     <div class="toast-container" id="toastContainer"></div>
 
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="/telegram-app.js?v=3"></script>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="app-script.js"></script>
+    <script src="/app-script.js?v=3"></script>
     <script>
         function logout() {
             localStorage.removeItem('token');
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('refreshToken');
             localStorage.removeItem('user');
-            window.location.href = '/app/create-account';
+            window.location.href = '/app/create-account?mode=login';
         }
+
+        function toggleUserMenu(e) {
+            if (e) e.stopPropagation();
+            const d = document.getElementById('userDropdown');
+            if (!d) return;
+            const open = d.style.display === 'block';
+            d.style.display = open ? 'none' : 'block';
+        }
+
+        document.addEventListener('click', function(e) {
+            const d = document.getElementById('userDropdown');
+            const wrap = document.querySelector('.user-menu-wrap');
+            if (d && wrap && !wrap.contains(e.target)) d.style.display = 'none';
+        });
+
+        (async function loadUserForMenu() {
+            const token = localStorage.getItem('token');
+            if (!token) return;
+            try {
+                const res = await fetch('/api/user/profile', { headers: { 'Authorization': `Bearer ${token}` } });
+                if (!res.ok) return;
+                const u = await res.json();
+                document.getElementById('userName').textContent = u.name || u.email || 'User';
+                const balEl = document.getElementById('userBalanceSmall');
+                if (balEl) balEl.textContent = `$${u.balance.toFixed(2)}`;
+                if (u.isAdmin) document.getElementById('adminDropdownItem').style.display = 'flex';
+            } catch (_) {}
+        })();
 
         function copyNumber() {
             const number = document.getElementById('activationNumber').textContent;
@@ -1189,7 +1386,7 @@
         }
 
         function showCountries() {
-            document.getElementById('numberSection').classList.remove('active');
+            document.getElementById('numberSection').style.display = 'none';
             document.getElementById('countrySection').style.display = 'block';
         }
     </script>

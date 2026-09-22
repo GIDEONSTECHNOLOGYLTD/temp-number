@@ -13,10 +13,114 @@ class TempNumberApp {
     async init() {
         await this.loadCountries();
         await this.loadServices();
+        this.loadStats();
         this.setupEventListeners();
         this.setupWebSocket();
         await this.loadBalance();
         this.checkAuthentication();
+        await this.resumeSession();
+        this.loadApiKey();
+    }
+
+    // Success-rate badges on service cards (public transparency, like 5sim's stats page)
+    async loadStats() {
+        try {
+            const res = await fetch('/api/services/stats');
+            if (!res.ok) return;
+            this.stats = await res.json();
+            document.querySelectorAll('.service-card').forEach(card => {
+                const s = this.stats[card.dataset.service];
+                if (!s || s.total < 3) return; // not enough data to be meaningful
+                const badge = document.createElement('div');
+                badge.className = 'success-badge';
+                badge.textContent = `${s.rate}%`;
+                badge.title = `${s.received}/${s.total} codes delivered`;
+                card.appendChild(badge);
+            });
+        } catch (e) { /* non-critical */ }
+    }
+
+    async loadApiKey() {
+        const el = document.getElementById('apiKeyDisplay');
+        if (!el) return;
+        const token = localStorage.getItem('token');
+        if (!token) return;
+        try {
+            const res = await fetch('/api/user/profile', { headers: { 'Authorization': `Bearer ${token}` } });
+            if (res.ok) {
+                const user = await res.json();
+                el.textContent = user.apiKey || 'Unavailable';
+            }
+        } catch (e) { el.textContent = 'Unavailable'; }
+    }
+
+    // Restore an in-flight activation after page reload and show history
+    async resumeSession() {
+        const token = localStorage.getItem('token');
+        if (!token) return;
+        try {
+            const res = await fetch('/api/activations', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (!res.ok) return;
+            const list = await res.json();
+            this.renderHistory(list);
+
+            const active = list.find(a =>
+                ['smsRequested', 'retryRequested'].includes(a.status) &&
+                new Date(a.expires_at) > new Date()
+            );
+            if (active) this.resumeActivation(active);
+        } catch (e) {
+            console.error('Error resuming session:', e);
+        }
+    }
+
+    resumeActivation(a) {
+        const created = new Date(a.created_at).getTime();
+        const expires = new Date(a.expires_at).getTime();
+        this.currentActivation = {
+            id: a.id,
+            number: a.number,
+            status: a.status,
+            startTime: created,
+            duration: Math.max(expires - created, 60000)
+        };
+
+        if (this.socket) this.socket.emit('join-activation', a.id);
+
+        document.getElementById('activationNumber').textContent = a.number;
+        document.getElementById('activationSection').style.display = 'block';
+        document.getElementById('numberSection').style.display = 'none';
+        document.getElementById('serviceSection').style.display = 'none';
+        document.getElementById('countrySection').style.display = 'none';
+
+        if (a.message) {
+            this.addSmsMessage({ from: a.service || 'Service', message: a.message });
+            document.querySelector('.activation-status').textContent = 'SMS Received';
+            document.querySelector('.activation-status').className = 'activation-status received';
+        }
+        this.startTimer();
+    }
+
+    renderHistory(list) {
+        const el = document.getElementById('historyList');
+        if (!el) return;
+        if (!list.length) {
+            el.innerHTML = '<div class="no-messages" style="padding:20px">No activations yet — your numbers and codes will appear here.</div>';
+            return;
+        }
+        el.innerHTML = list.slice(0, 10).map(a => `
+            <div class="history-item">
+                <div>
+                    <div style="font-weight:700;font-family:monospace">${a.number || '—'}</div>
+                    <div style="font-size:12px;color:var(--gray-400)">${a.service || ''} · ${new Date(a.created_at).toLocaleString()}</div>
+                </div>
+                <div style="text-align:right">
+                    ${a.code ? `<div style="color:var(--success);font-weight:800;font-size:18px;letter-spacing:2px">${a.code}</div>` : ''}
+                    <span class="activation-status ${a.status === 'smsReceived' ? 'received' : ['expired','cancelled','failed'].includes(a.status) ? 'expired' : 'pending'}" style="font-size:11px;padding:4px 10px">${a.status}</span>
+                </div>
+            </div>`).join('');
     }
 
     checkAuthentication() {
@@ -65,8 +169,10 @@ class TempNumberApp {
                      alt="${country.name}" 
                      class="country-flag"
                      onerror="this.style.display='none'">
-                <div class="country-name">${country.name}</div>
-                <div class="country-available">${country.availableNumbers || 0} numbers</div>
+                <div class="country-info">
+                    <div class="country-name">${country.name}</div>
+                    <div class="country-price"><span>${country.availableNumbers || 0}</span> numbers available</div>
+                </div>
             </div>
         `).join('');
     }
@@ -87,18 +193,25 @@ class TempNumberApp {
             console.log('Connected to WebSocket server');
         });
 
-        this.socket.on('sms-received', (data) => {
-            console.log('Received SMS:', data);
+        this.socket.on('activation-sms', (data) => {
             if (this.currentActivation && this.currentActivation.id === data.id) {
-                this.addSmsMessage({
-                    from: data.service || 'Service',
-                    message: data.message,
-                    timestamp: data.timestamp
-                });
+                this.addSmsMessage(data);
                 document.querySelector('.activation-status').textContent = 'SMS Received';
                 document.querySelector('.activation-status').className = 'activation-status received';
                 this.showToast('SMS received!', 'success');
             }
+            this.resumeSession();
+        });
+
+        this.socket.on('activation-expired', (data) => {
+            if (this.currentActivation && this.currentActivation.id === data.id) {
+                this.expireActivation();
+                if (data.refunded) {
+                    this.showToast('No SMS received — your balance was refunded', 'warning');
+                    this.loadBalance();
+                }
+            }
+            this.resumeSession();
         });
 
         this.socket.on('disconnect', () => {
@@ -106,24 +219,52 @@ class TempNumberApp {
         });
     }
 
+    async refreshAccessToken() {
+        const refreshToken = localStorage.getItem('refreshToken');
+        if (!refreshToken) return false;
+        try {
+            const res = await fetch('/api/auth/refresh', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ refreshToken })
+            });
+            if (!res.ok) return false;
+            const data = await res.json();
+            localStorage.setItem('token', data.accessToken);
+            localStorage.setItem('accessToken', data.accessToken);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     async loadBalance() {
         try {
-            const token = localStorage.getItem('token');
+            let token = localStorage.getItem('token');
             if (!token) {
-                // Redirect to login if no token
                 window.location.href = '/app/create-account';
                 return;
             }
 
-            const response = await fetch('/api/user/balance', {
-                headers: {
-                    'Authorization': `Bearer ${token}`
-                }
+            let response = await fetch('/api/user/balance', {
+                headers: { 'Authorization': `Bearer ${token}` }
             });
 
             if (response.status === 401) {
-                // Token expired or invalid
+                // Access token expired — try refreshing before giving up
+                const refreshed = await this.refreshAccessToken();
+                if (refreshed) {
+                    token = localStorage.getItem('token');
+                    response = await fetch('/api/user/balance', {
+                        headers: { 'Authorization': `Bearer ${token}` }
+                    });
+                }
+            }
+
+            if (response.status === 401) {
                 localStorage.removeItem('token');
+                localStorage.removeItem('accessToken');
+                localStorage.removeItem('refreshToken');
                 localStorage.removeItem('user');
                 window.location.href = '/app/create-account';
                 return;
@@ -174,67 +315,27 @@ class TempNumberApp {
             }
         }
         
-        const numbers = this.generateMockNumbers(countryCode, 5);
-        
         const numberList = document.getElementById('numberList');
         if (!numberList) return;
-        
-        numberList.innerHTML = numbers.map(number => `
-            <div class="number-card" onclick="app.selectNumber('${number.number}', '${country.name}', '${price}')">
-                <div class="number-display">
-                    <img src="https://flagcdn.com/w40/${countryCode}.png" 
-                         alt="${country.name}" 
-                         class="country-flag" 
-                         style="width: 32px; height: 24px;"
-                         onerror="this.style.display='none'">
-                    <div>
-                        <div class="number-text">${number.number}</div>
-                        <div class="number-country">${country.name}</div>
-                    </div>
+
+        // Numbers are assigned instantly by the provider on activation —
+        // no need to pick from a list.
+        numberList.innerHTML = `
+            <div class="number-card" onclick="app.selectNumber('', '${country.name}', '${price}')">
+                <div class="number-icon">
+                    <i class="fas fa-bolt"></i>
                 </div>
-                <div class="number-price">${price}</div>
+                <div class="number-info">
+                    <div class="number-display">Instant Activation</div>
+                    <div class="number-meta">${country.name} &middot; ${price} &middot; Auto-refund if no SMS arrives</div>
+                </div>
+                <div class="number-action">Activate</div>
             </div>
-        `).join('');
+        `;
 
+        document.getElementById('countrySection').style.display = 'none';
         document.getElementById('numberSection').style.display = 'block';
-        document.getElementById('numberSection').scrollIntoView({ behavior: 'smooth' });
-    }
-
-    generateMockNumbers(countryCode, count) {
-        const numbers = [];
-        const countryPrefixes = {
-            'us': '+1',
-            'gb': '+44',
-            'ca': '+1',
-            'de': '+49',
-            'fr': '+33',
-            'it': '+39',
-            'es': '+34',
-            'nl': '+31',
-            'se': '+46',
-            'no': '+47',
-            'dk': '+45',
-            'fi': '+358',
-            'pl': '+48',
-            'cz': '+420',
-            'hu': '+36',
-            'ro': '+40',
-            'bg': '+359',
-            'hr': '+385',
-            'si': '+386',
-            'sk': '+421'
-        };
-
-        const prefix = countryPrefixes[countryCode] || '+1';
-        
-        for (let i = 0; i < count; i++) {
-            const randomNum = Math.floor(Math.random() * 900000000) + 100000000;
-            numbers.push({
-                number: `${prefix} ${randomNum.toString().replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3')}`
-            });
-        }
-        
-        return numbers;
+        document.getElementById('numberSection')?.scrollIntoView?.({ behavior: 'smooth' });
     }
 
     async selectNumber(number, country, price) {
@@ -294,6 +395,7 @@ class TempNumberApp {
             id: data.id,
             number: data.number,
             status: data.status,
+            country: this.selectedCountry,
             startTime: Date.now(),
             duration: 20 * 60 * 1000 // 20 minutes
         };
@@ -424,31 +526,63 @@ class TempNumberApp {
     }
 }
 
-function cancelActivation() {
-    if (app.currentActivation) {
-        app.currentActivation = null;
-        if (app.timer) {
-            clearInterval(app.timer);
-            app.timer = null;
+async function cancelActivation() {
+    if (!app.currentActivation) return;
+    const activationId = app.currentActivation.id;
+    const token = localStorage.getItem('token');
+
+    app.currentActivation = null;
+    if (app.timer) {
+        clearInterval(app.timer);
+        app.timer = null;
+    }
+    document.getElementById('activationSection').style.display = 'none';
+    document.getElementById('numberSection').style.display = 'block';
+
+    try {
+        const res = await fetch(`/api/activations/${activationId}/cancel`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const data = await res.json();
+        if (res.ok) {
+            if (data.refunded > 0) {
+                app.showToast(`Cancelled — $${data.refunded.toFixed(2)} refunded to your balance`, 'success');
+            } else {
+                app.showToast('Activation cancelled', 'warning');
+            }
+            if (data.balance !== undefined) {
+                document.querySelector('.balance-amount').textContent = `$${data.balance.toFixed(2)}`;
+            }
+        } else {
+            app.showToast(data.error || 'Could not cancel activation', 'error');
         }
-        document.getElementById('activationSection').style.display = 'none';
-        document.getElementById('numberSection').style.display = 'block';
-        app.showToast('Activation cancelled', 'warning');
+    } catch (e) {
+        app.showToast('Could not reach server — activation will auto-expire and refund', 'error');
     }
 }
 
 function getNewNumber() {
     if (app.currentActivation) {
-        const country = app.countries.find(c => c.name === app.currentActivation.country);
-        if (country) {
-            cancelActivation();
-            app.selectCountry(country.code);
+        const countryCode = app.currentActivation.country;
+        cancelActivation();
+        if (countryCode) {
+            app.selectCountry(countryCode);
         }
     }
 }
 
 // Initialize app
 const app = new TempNumberApp();
+
+// Show Admin nav button for admin users
+try {
+    const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+    if (storedUser.isAdmin) {
+        const adminBtn = document.getElementById('adminNavBtn');
+        if (adminBtn) adminBtn.style.display = 'flex';
+    }
+} catch (_) { /* ignore */ }
 
 // Add CSS for selected service
 const style = document.createElement('style');
@@ -462,6 +596,32 @@ style.textContent = `
     .activation-status.expired {
         background: var(--error);
         color: white;
+    }
+
+    .history-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 12px;
+        padding: 14px 18px;
+        gap: 12px;
+    }
+
+    .service-card { position: relative; }
+
+    .success-badge {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        background: rgba(16, 185, 129, 0.2);
+        border: 1px solid rgba(16, 185, 129, 0.4);
+        color: var(--success);
+        font-size: 11px;
+        font-weight: 800;
+        padding: 2px 8px;
+        border-radius: 100px;
     }
     
     @keyframes slideOut {

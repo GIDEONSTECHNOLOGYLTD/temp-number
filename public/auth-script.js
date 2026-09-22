@@ -13,34 +13,53 @@ class AuthManager {
     }
 
     setupModeToggle() {
-        const toggleBtn = document.getElementById('toggleMode');
-        if (toggleBtn) {
-            toggleBtn.addEventListener('click', () => {
-                this.isLoginMode = !this.isLoginMode;
-                this.updateFormMode();
-            });
-        }
+        // Mode toggling is triggered globally via switchToLogin() from the page
+    }
+
+    toggleMode() {
+        this.isLoginMode = !this.isLoginMode;
+        this.updateFormMode();
     }
 
     updateFormMode() {
-        const formTitle = document.querySelector('.form-title');
-        const formSubtitle = document.querySelector('.form-subtitle');
-        const toggleBtn = document.getElementById('toggleMode');
-        const confirmPasswordGroup = document.getElementById('confirmPasswordGroup');
-        const submitBtn = document.querySelector('.submit-btn');
-        
+        const title = document.querySelector('.auth-header h2');
+        const subtitle = document.querySelector('.auth-header p');
+        const navBtn = document.querySelector('.navbar .nav-btn');
+        const footer = document.querySelector('.auth-footer p');
+        const tabs = document.querySelector('.auth-tabs');
+        const confirmInput = document.getElementById('confirmPassword');
+        const termsInput = document.getElementById('terms');
+        const confirmGroup = confirmInput ? confirmInput.closest('.form-group') : null;
+        const termsGroup = termsInput ? termsInput.closest('.form-group') : null;
+        const forgotGroup = document.getElementById('forgotGroup');
+        const submitBtn = document.querySelector('#emailForm .auth-btn');
+
         if (this.isLoginMode) {
-            formTitle.textContent = 'Welcome Back';
-            formSubtitle.textContent = 'Sign in to your account to continue';
-            toggleBtn.innerHTML = 'Don\'t have an account? <span>Sign up</span>';
-            if (confirmPasswordGroup) confirmPasswordGroup.style.display = 'none';
-            if (submitBtn) submitBtn.textContent = 'Sign In';
+            if (title) title.textContent = 'Welcome Back';
+            if (subtitle) subtitle.textContent = 'Sign in to access your account';
+            if (navBtn) navBtn.innerHTML = '<i class="fas fa-user-plus"></i> Create Account';
+            if (footer) footer.innerHTML = 'Don\'t have an account? <a href="#" onclick="switchToLogin();return false;">Create one</a>';
+            if (tabs) tabs.style.display = 'none';
+            // Hidden required fields would silently block HTML5 form submission
+            if (confirmGroup) confirmGroup.style.display = 'none';
+            if (termsGroup) termsGroup.style.display = 'none';
+            if (confirmInput) confirmInput.required = false;
+            if (termsInput) termsInput.required = false;
+            if (forgotGroup) forgotGroup.style.display = 'block';
+            if (submitBtn) submitBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Sign In';
+            this.switchTab('email');
         } else {
-            formTitle.textContent = 'Create Account';
-            formSubtitle.textContent = 'Join thousands using temporary phone numbers';
-            toggleBtn.innerHTML = 'Already have an account? <span>Sign in</span>';
-            if (confirmPasswordGroup) confirmPasswordGroup.style.display = 'block';
-            if (submitBtn) submitBtn.textContent = 'Create Account';
+            if (title) title.textContent = 'Create Account';
+            if (subtitle) subtitle.textContent = 'Join thousands of users worldwide';
+            if (navBtn) navBtn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Sign In';
+            if (footer) footer.innerHTML = 'Already have an account? <a href="#" onclick="switchToLogin();return false;">Sign in here</a>';
+            if (tabs) tabs.style.display = 'flex';
+            if (confirmGroup) confirmGroup.style.display = 'block';
+            if (termsGroup) termsGroup.style.display = 'block';
+            if (confirmInput) confirmInput.required = true;
+            if (termsInput) termsInput.required = true;
+            if (forgotGroup) forgotGroup.style.display = 'none';
+            if (submitBtn) submitBtn.innerHTML = '<i class="fas fa-user-plus"></i> Create Account';
         }
     }
 
@@ -196,7 +215,9 @@ class AuthManager {
                 throw new Error(data.error || 'Login failed');
             }
 
-            localStorage.setItem('token', data.token);
+            localStorage.setItem('token', data.accessToken);
+            localStorage.setItem('accessToken', data.accessToken);
+            localStorage.setItem('refreshToken', data.refreshToken);
             localStorage.setItem('user', JSON.stringify(data.user));
 
             this.hideLoading();
@@ -234,7 +255,9 @@ class AuthManager {
                 throw new Error(data.error || 'Registration failed');
             }
 
-            localStorage.setItem('token', data.token);
+            localStorage.setItem('token', data.accessToken);
+            localStorage.setItem('accessToken', data.accessToken);
+            localStorage.setItem('refreshToken', data.refreshToken);
             localStorage.setItem('user', JSON.stringify(data.user));
 
             this.hideLoading();
@@ -251,28 +274,8 @@ class AuthManager {
     }
 
     async handlePhoneSignup() {
-        const countryCode = document.getElementById('countryCode').value;
-        const phoneNumber = document.getElementById('phoneNumber').value;
-        const password = document.getElementById('phonePassword').value;
-        const terms = document.getElementById('phoneTerms').checked;
-
-        if (!this.validatePhoneForm({ countryCode, phoneNumber, password, terms })) {
-            return;
-        }
-
-        this.showLoading();
-
-        try {
-            // Simulate sending verification code
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            
-            this.hideLoading();
-            this.showVerificationModal(countryCode + phoneNumber);
-            
-        } catch (error) {
-            this.hideLoading();
-            this.showToast('Failed to send verification code. Please try again.', 'error');
-        }
+        // Phone signup requires a real SMS OTP flow — not yet implemented.
+        this.showToast('Phone sign-up is coming soon. Please use the Email tab for now.', 'warning');
     }
 
     validateForm({ email, password, confirmPassword, terms }) {
@@ -286,8 +289,8 @@ class AuthManager {
             return false;
         }
 
-        if (password.length < 8) {
-            this.showToast('Password must be at least 8 characters long', 'error');
+        if (password.length < 6) {
+            this.showToast('Password must be at least 6 characters long', 'error');
             return false;
         }
 
@@ -300,8 +303,8 @@ class AuthManager {
             return false;
         }
 
-        if (password.length < 8) {
-            this.showToast('Password must be at least 8 characters long', 'error');
+        if (password.length < 6) {
+            this.showToast('Password must be at least 6 characters long', 'error');
             return false;
         }
 
@@ -385,418 +388,38 @@ class AuthManager {
     }
 }
 
-// Social login functions
-function signUpWithGoogle() {
-    authManager.showLoading();
-    setTimeout(() => {
-        authManager.hideLoading();
-        authManager.showToast('Google signup successful!', 'success');
-        setTimeout(() => window.location.href = '/app', 1500);
-    }, 2000);
+// Social login — not yet wired to real OAuth. Be honest with users.
+function socialComingSoon(provider) {
+    authManager.showToast(`${provider} sign-up is coming soon. Please use email for now.`, 'warning');
 }
-
-function signUpWithFacebook() {
-    authManager.showLoading();
-    setTimeout(() => {
-        authManager.hideLoading();
-        authManager.showToast('Facebook signup successful!', 'success');
-        setTimeout(() => window.location.href = '/app', 1500);
-    }, 2000);
-}
-
-function signUpWithTwitter() {
-    authManager.showLoading();
-    setTimeout(() => {
-        authManager.hideLoading();
-        authManager.showToast('Twitter signup successful!', 'success');
-        setTimeout(() => window.location.href = '/app', 1500);
-    }, 2000);
-}
-
-function signUpWithGithub() {
-    authManager.showLoading();
-    setTimeout(() => {
-        authManager.hideLoading();
-        authManager.showToast('GitHub signup successful!', 'success');
-        setTimeout(() => window.location.href = '/app', 1500);
-    }, 2000);
-}
+function signUpWithGoogle() { socialComingSoon('Google'); }
+function signUpWithFacebook() { socialComingSoon('Facebook'); }
+function signUpWithTwitter() { socialComingSoon('Twitter'); }
+function signUpWithGithub() { socialComingSoon('GitHub'); }
 
 // Initialize auth manager
 const authManager = new AuthManager();
 
-// Add additional CSS for auth page
-const style = document.createElement('style');
-style.textContent = `
-    .auth-container {
-        display: grid;
-        grid-template-columns: 1fr 400px;
-        gap: 60px;
-        max-width: 1200px;
-        margin: 0 auto;
-        padding: 40px 24px;
-        min-height: calc(100vh - 80px);
-        align-items: start;
+// Global toggle used by the page's Sign In / Create Account links
+function switchToLogin() {
+    authManager.toggleMode();
+}
+
+// Forgot password — uses the email already typed into the login form
+async function forgotPassword() {
+    const email = document.getElementById('email').value.trim();
+    if (!email) {
+        authManager.showToast('Enter your email address above first', 'warning');
+        return;
     }
-    
-    .auth-card {
-        background: rgba(255, 255, 255, 0.95);
-        backdrop-filter: blur(10px);
-        border-radius: var(--radius-2xl);
-        padding: 40px;
-        box-shadow: var(--shadow-xl);
+    try {
+        await fetch('/api/auth/forgot-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email })
+        });
+        authManager.showToast('If that email exists, a reset link has been sent.', 'success');
+    } catch (e) {
+        authManager.showToast('Could not send reset email. Try again.', 'error');
     }
-    
-    .auth-header {
-        text-align: center;
-        margin-bottom: 32px;
-    }
-    
-    .auth-header h1 {
-        font-size: 28px;
-        font-weight: 700;
-        color: var(--gray-900);
-        margin-bottom: 8px;
-    }
-    
-    .auth-header p {
-        color: var(--gray-600);
-        font-size: 16px;
-    }
-    
-    .auth-tabs {
-        display: flex;
-        background: var(--gray-100);
-        border-radius: var(--radius-lg);
-        padding: 4px;
-        margin-bottom: 32px;
-    }
-    
-    .tab-btn {
-        flex: 1;
-        background: transparent;
-        border: none;
-        padding: 12px 16px;
-        border-radius: var(--radius-md);
-        font-weight: 500;
-        color: var(--gray-600);
-        cursor: pointer;
-        transition: all 0.3s ease;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-    }
-    
-    .tab-btn.active {
-        background: white;
-        color: var(--primary);
-        box-shadow: var(--shadow-sm);
-    }
-    
-    .tab-content {
-        display: none;
-    }
-    
-    .tab-content.active {
-        display: block;
-    }
-    
-    .auth-form {
-        display: flex;
-        flex-direction: column;
-        gap: 20px;
-    }
-    
-    .form-group label {
-        display: block;
-        font-weight: 600;
-        color: var(--gray-700);
-        margin-bottom: 8px;
-    }
-    
-    .form-group input {
-        width: 100%;
-        padding: 12px 16px;
-        border: 1px solid var(--gray-300);
-        border-radius: var(--radius-md);
-        font-size: 16px;
-        transition: border-color 0.3s ease;
-    }
-    
-    .form-group input:focus {
-        outline: none;
-        border-color: var(--primary);
-    }
-    
-    .phone-input {
-        display: flex;
-        gap: 12px;
-    }
-    
-    .country-select {
-        width: 120px;
-        padding: 12px 16px;
-        border: 1px solid var(--gray-300);
-        border-radius: var(--radius-md);
-        font-size: 16px;
-    }
-    
-    .password-strength {
-        margin-top: 8px;
-    }
-    
-    .strength-bar {
-        width: 100%;
-        height: 4px;
-        background: var(--gray-200);
-        border-radius: 2px;
-        overflow: hidden;
-        margin-bottom: 4px;
-    }
-    
-    .strength-fill {
-        height: 100%;
-        transition: width 0.3s ease;
-    }
-    
-    .strength-text {
-        font-size: 12px;
-        font-weight: 500;
-    }
-    
-    .checkbox-label {
-        display: flex;
-        align-items: flex-start;
-        gap: 12px;
-        cursor: pointer;
-        font-size: 14px;
-        color: var(--gray-600);
-    }
-    
-    .checkbox-label input[type="checkbox"] {
-        width: auto;
-        margin: 0;
-    }
-    
-    .auth-btn {
-        background: linear-gradient(135deg, var(--primary), var(--secondary));
-        color: white;
-        border: none;
-        padding: 16px 24px;
-        border-radius: var(--radius-lg);
-        font-size: 16px;
-        font-weight: 600;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-    }
-    
-    .auth-btn:hover {
-        transform: translateY(-2px);
-        box-shadow: var(--shadow-lg);
-    }
-    
-    .social-buttons {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-    }
-    
-    .social-btn {
-        width: 100%;
-        padding: 12px 24px;
-        border: 1px solid var(--gray-300);
-        border-radius: var(--radius-lg);
-        background: white;
-        color: var(--gray-700);
-        font-weight: 500;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 12px;
-    }
-    
-    .social-btn:hover {
-        border-color: var(--primary);
-        transform: translateY(-1px);
-    }
-    
-    .social-btn.google:hover { border-color: #ea4335; }
-    .social-btn.facebook:hover { border-color: #1877f2; }
-    .social-btn.twitter:hover { border-color: #1da1f2; }
-    .social-btn.github:hover { border-color: #333; }
-    
-    .social-terms {
-        margin-top: 20px;
-        text-align: center;
-        font-size: 12px;
-        color: var(--gray-500);
-    }
-    
-    .auth-footer {
-        text-align: center;
-        margin-top: 32px;
-        padding-top: 24px;
-        border-top: 1px solid var(--gray-200);
-        color: var(--gray-600);
-    }
-    
-    .link {
-        color: var(--primary);
-        text-decoration: none;
-        font-weight: 500;
-    }
-    
-    .link:hover {
-        text-decoration: underline;
-    }
-    
-    .features-sidebar {
-        background: rgba(255, 255, 255, 0.9);
-        backdrop-filter: blur(10px);
-        border-radius: var(--radius-2xl);
-        padding: 32px;
-        box-shadow: var(--shadow-lg);
-        position: sticky;
-        top: 100px;
-    }
-    
-    .features-sidebar h3 {
-        font-size: 20px;
-        font-weight: 700;
-        color: var(--gray-900);
-        margin-bottom: 24px;
-    }
-    
-    .feature-list {
-        display: flex;
-        flex-direction: column;
-        gap: 24px;
-    }
-    
-    .feature-item {
-        display: flex;
-        gap: 16px;
-    }
-    
-    .feature-icon {
-        width: 48px;
-        height: 48px;
-        background: linear-gradient(135deg, var(--primary), var(--secondary));
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-        font-size: 20px;
-        flex-shrink: 0;
-    }
-    
-    .feature-content h4 {
-        font-size: 16px;
-        font-weight: 600;
-        color: var(--gray-900);
-        margin-bottom: 4px;
-    }
-    
-    .feature-content p {
-        font-size: 14px;
-        color: var(--gray-600);
-        line-height: 1.5;
-    }
-    
-    .verification-modal {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        background: rgba(0, 0, 0, 0.8);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 2000;
-    }
-    
-    .modal-content {
-        background: white;
-        border-radius: var(--radius-2xl);
-        padding: 32px;
-        max-width: 400px;
-        width: 90%;
-        text-align: center;
-    }
-    
-    .modal-content h3 {
-        font-size: 20px;
-        font-weight: 700;
-        color: var(--gray-900);
-        margin-bottom: 12px;
-    }
-    
-    .verification-input {
-        margin: 24px 0;
-    }
-    
-    .verification-input input {
-        width: 100%;
-        padding: 16px;
-        font-size: 24px;
-        text-align: center;
-        letter-spacing: 8px;
-        border: 2px solid var(--gray-300);
-        border-radius: var(--radius-lg);
-    }
-    
-    .modal-actions {
-        display: flex;
-        gap: 12px;
-        margin-bottom: 16px;
-    }
-    
-    .btn-primary, .btn-secondary {
-        flex: 1;
-        padding: 12px 24px;
-        border-radius: var(--radius-lg);
-        font-weight: 600;
-        cursor: pointer;
-        border: none;
-    }
-    
-    .btn-primary {
-        background: var(--primary);
-        color: white;
-    }
-    
-    .btn-secondary {
-        background: var(--gray-200);
-        color: var(--gray-700);
-    }
-    
-    .resend-text {
-        font-size: 14px;
-        color: var(--gray-600);
-    }
-    
-    @media (max-width: 768px) {
-        .auth-container {
-            grid-template-columns: 1fr;
-            gap: 20px;
-        }
-        
-        .auth-card, .features-sidebar {
-            padding: 24px;
-        }
-        
-        .features-sidebar {
-            position: static;
-        }
-    }
-`;
-document.head.appendChild(style);
+}
