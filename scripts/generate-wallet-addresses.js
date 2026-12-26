@@ -61,9 +61,9 @@ const COINS = {
 };
 
 function base58check(payload) {
+  // bs58check.encode automatically adds the 4-byte checksum
   const { default: bs58check } = require('bs58check');
-  const check = sha256(sha256(payload));
-  return bs58check.encode(Buffer.concat([payload, Buffer.from(check.slice(0, 4))]));
+  return bs58check.encode(Buffer.from(payload));
 }
 
 // Derive private key at path using @scure/bip32 (for BTC/LTC/TRON)
@@ -97,9 +97,10 @@ function deriveAddress(mnemonic, coin) {
   }
 
   if (coin.type === 'tron') {
-    // TRON: uncompressed pubkey -> keccak256 -> last 20 bytes -> 0x41 prefix -> base58check
+    // TRON: uncompressed pubkey WITHOUT 0x04 prefix (64 bytes) -> keccak256 -> last 20 bytes -> 0x41 prefix -> base58check
     const uncompressed = ecc.pointFromScalar(privKey, false); // 65 bytes, starts with 0x04
-    const hash = keccak_256(uncompressed);
+    const pubkeyNoPrefix = uncompressed.slice(1); // remove 0x04 prefix -> 64 bytes
+    const hash = keccak_256(pubkeyNoPrefix);
     const addrBytes = Buffer.concat([Buffer.from([0x41]), Buffer.from(hash.slice(12))]);
     return base58check(addrBytes);
   }
