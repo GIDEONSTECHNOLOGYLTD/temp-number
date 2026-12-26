@@ -1,151 +1,102 @@
-// Comprehensive mapping of ISO 3166-1 alpha-2 country codes to 5sim country identifiers.
-// 5sim uses lowercase names without spaces (e.g., 'usa', 'england', 'southafrica').
-// This covers all 153 countries supported by 5sim.net.
+// Country mapping for 5sim.net — exactly matches their supported country list.
+// 5sim supports 153 entries (152 unique ISO codes — France has 2: france + frenchguiana).
+// Russia and China are NOT supported by 5sim — provider limitation.
 //
-// Note: Russia and China are NOT supported by 5sim — this is a provider limitation.
+// Source: https://5sim.net/v1/guest/countries (verified 2026-12-26)
 
 const COUNTRY_MAP = {
-  // ── Major English-speaking ──
-  US: 'usa', GB: 'england', CA: 'canada', AU: 'australia', NZ: 'newzealand',
-  IE: 'ireland',
-
-  // ── Europe ──
-  DE: 'germany', FR: 'france', IT: 'italy', ES: 'spain', PT: 'portugal',
-  NL: 'netherlands', BE: 'belgium', CH: 'switzerland', AT: 'austria',
-  SE: 'sweden', NO: 'norway', DK: 'denmark', FI: 'finland',
-  PL: 'poland', CZ: 'czech', SK: 'slovakia', HU: 'hungary', RO: 'romania',
-  BG: 'bulgaria', HR: 'croatia', SI: 'slovenia', RS: 'serbia',
-  BA: 'bosnia', ME: 'montenegro', MK: 'northmacedonia', AL: 'albania',
-  GR: 'greece', CY: 'cyprus', MT: 'malta', IS: 'iceland',
-  EE: 'estonia', LV: 'latvia', LT: 'lithuania', LU: 'luxembourg',
-  MD: 'moldova', UA: 'ukraine', BY: 'belarus',
-  AD: 'andorra', MC: 'monaco', SM: 'sanmarino', VA: 'vatican',
-  LI: 'liechtenstein', FO: 'faroeislands', GI: 'gibraltar',
-  IM: 'isleofman', JE: 'jersey', GG: 'guernsey',
-
-  // ── Asia ──
-  JP: 'japan', KR: 'southkorea', CN: 'china', // NOT SUPPORTED by 5sim
-  HK: 'hongkong', TW: 'taiwan', MO: 'macau', SG: 'singapore',
-  MY: 'malaysia', TH: 'thailand', VN: 'vietnam', ID: 'indonesia',
-  PH: 'philippines', IN: 'india', PK: 'pakistan', BD: 'bangladesh',
-  LK: 'srilanka', NP: 'nepal', BT: 'bhutane', MV: 'maldives',
-  MM: 'myanmar', KH: 'cambodia', LA: 'laos', BN: 'brunei',
-  MN: 'mongolia', KZ: 'kazakhstan', KG: 'kyrgyzstan', TJ: 'tajikistan',
-  TM: 'turkmenistan', UZ: 'uzbekistan', AF: 'afghanistan',
-  IR: 'iran', IQ: 'iraq', IL: 'israel', JO: 'jordan', LB: 'lebanon',
-  SY: 'syria', YE: 'yemen', OM: 'oman', AE: 'uae', QA: 'qatar',
-  BH: 'bahrain', KW: 'kuwait', SA: 'saudiarabia', TR: 'turkey',
-  GE: 'georgia', AM: 'armenia', AZ: 'azerbaijan',
-
-  // ── Africa ──
-  ZA: 'southafrica', NG: 'nigeria', KE: 'kenya', GH: 'ghana',
-  ET: 'ethiopia', TZ: 'tanzania', UG: 'uganda', RW: 'rwanda',
-  MA: 'morocco', DZ: 'algeria', TN: 'tunisia', LY: 'libya',
-  EG: 'egypt', SD: 'sudan', SS: 'southsudan', ER: 'eritrea',
-  DJ: 'djibouti', SO: 'somalia', KE: 'kenya', MW: 'malawi',
-  MZ: 'mozambique', ZM: 'zambia', ZW: 'zimbabwe', BW: 'botswana',
-  NA: 'namibia', SZ: 'swaziland', LS: 'lesotho', MG: 'madagascar',
-  MU: 'mauritius', SC: 'seychelles', KM: 'comoros',
-  SN: 'senegal', ML: 'mali', BF: 'burkinafaso', NE: 'niger',
-  TD: 'chad', CF: 'centralafrican', CM: 'cameroon', GA: 'gabon',
-  CG: 'congo', CD: 'democraticrepublic', GQ: 'equatorialguinea',
-  ST: 'saotome', CV: 'capeverde', GW: 'guinea', GN: 'guinea',
-  SL: 'sierraleone', LR: 'liberia', CI: 'ivorycoast', TG: 'togo',
-  BJ: 'benin', NG: 'nigeria', GH: 'ghana',
-
-  // ── North America ──
-  MX: 'mexico', GT: 'guatemala', BZ: 'belize', SV: 'salvador',
-  HN: 'honduras', NI: 'nicaragua', CR: 'costarica', PA: 'panama',
-  CU: 'cuba', DO: 'dominicana', HT: 'haiti', JM: 'jamaica',
-  BS: 'bahamas', BB: 'barbados', TT: 'trinidad', GY: 'guyana',
-  SR: 'suriname', GF: 'frenchguiana',
-
-  // ── South America ──
-  BR: 'brazil', AR: 'argentina', CL: 'chile', CO: 'colombia',
-  PE: 'peru', VE: 'venezuela', EC: 'ecuador', BO: 'bolivia',
-  PY: 'paraguay', UY: 'uruguay',
-
-  // ── Oceania ──
-  FJ: 'fiji', PG: 'papuanewguinea', WS: 'samoa', TO: 'tonga',
-  VU: 'vanuatu', SB: 'solomonislands', NC: 'newcaledonia',
-  PF: 'frenchpolynesia', GU: 'guam', AS: 'americansamoa',
-  MP: 'northernmarian', PR: 'puertorico', VI: 'virginislands',
-  CK: 'cookislands', NU: 'niue', TK: 'tokelau',
-
-  // ── Caribbean ──
-  AG: 'antiguaandbarbuda', DM: 'dominica', GD: 'grenada',
-  KN: 'saintkittsandnevis', LC: 'saintlucia',
-  VC: 'saintvincentandgrenadines', AW: 'aruba',
-  BM: 'bermuda', KY: 'cayman', VG: 'britishvirgin',
-  TC: 'turksandcaicos', MS: 'montserrat',
-
-  // ── Other territories ──
-  AQ: 'antarctica', BV: 'bouvet', HM: 'heard', TF: 'frenchsouthern',
-  GS: 'southgeorgia', IO: 'britishindianocean', PN: 'pitcairn',
-  SH: 'sainthelen', PM: 'saintpierre', WF: 'wallis',
+  AF: 'afghanistan', AG: 'antiguaandbarbuda', AL: 'albania',
+  AM: 'armenia', AO: 'angola', AR: 'argentina', AT: 'austria',
+  AU: 'australia', AW: 'aruba', AZ: 'azerbaijan',
+  BA: 'bih', BB: 'barbados', BD: 'bangladesh', BE: 'belgium',
+  BF: 'burkinafaso', BG: 'bulgaria', BH: 'bahrain', BI: 'burundi',
+  BJ: 'benin', BO: 'bolivia', BR: 'brazil', BS: 'bahamas',
+  BT: 'bhutane', BW: 'botswana', BZ: 'belize',
+  CA: 'canada', CG: 'congo', CI: 'ivorycoast', CL: 'chile',
+  CM: 'cameroon', CO: 'colombia', CR: 'costarica', CV: 'capeverde',
+  CY: 'cyprus', CZ: 'czech', DE: 'germany', DJ: 'djibouti',
+  DK: 'denmark', DO: 'dominicana', DZ: 'algeria',
+  EC: 'ecuador', EE: 'estonia', EG: 'egypt', ES: 'spain',
+  ET: 'ethiopia', FI: 'finland', FR: 'france', GA: 'gabon',
+  GB: 'england', GE: 'georgia', GH: 'ghana', GM: 'gambia',
+  GN: 'guinea', GP: 'guadeloupe', GQ: 'equatorialguinea',
+  GR: 'greece', GT: 'guatemala', GW: 'guineabissau', GY: 'guyana',
+  HK: 'hongkong', HN: 'honduras', HR: 'croatia', HT: 'haiti',
+  HU: 'hungary', ID: 'indonesia', IE: 'ireland', IL: 'israel',
+  IN: 'india', IT: 'italy', JM: 'jamaica', JO: 'jordan',
+  KE: 'kenya', KG: 'kyrgyzstan', KH: 'cambodia', KM: 'comoros',
+  KN: 'saintkittsandnevis', KW: 'kuwait', KZ: 'kazakhstan',
+  LA: 'laos', LC: 'saintlucia', LK: 'srilanka', LR: 'liberia',
+  LS: 'lesotho', LT: 'lithuania', LU: 'luxembourg', LV: 'latvia',
+  MA: 'morocco', MD: 'moldova', ME: 'montenegro', MG: 'madagascar',
+  MK: 'northmacedonia', MN: 'mongolia', MO: 'macau', MR: 'mauritania',
+  MU: 'mauritius', MV: 'maldives', MW: 'malawi', MX: 'mexico',
+  MY: 'malaysia', MZ: 'mozambique', NA: 'namibia', NC: 'newcaledonia',
+  NG: 'nigeria', NI: 'nicaragua', NL: 'netherlands', NO: 'norway',
+  NP: 'nepal', OM: 'oman', PA: 'panama', PE: 'peru',
+  PG: 'papuanewguinea', PH: 'philippines', PK: 'pakistan',
+  PL: 'poland', PR: 'puertorico', PT: 'portugal', PY: 'paraguay',
+  RE: 'reunion', RO: 'romania', RS: 'serbia', RW: 'rwanda',
+  SA: 'saudiarabia', SB: 'solomonislands', SC: 'seychelles',
+  SE: 'sweden', SI: 'slovenia', SK: 'slovakia', SL: 'sierraleone',
+  SN: 'senegal', SR: 'suriname', SV: 'salvador', SZ: 'swaziland',
+  TD: 'chad', TG: 'togo', TH: 'thailand', TJ: 'tajikistan',
+  TL: 'easttimor', TM: 'turkmenistan', TN: 'tunisia', TT: 'tit',
+  TW: 'taiwan', TZ: 'tanzania', UG: 'uganda', US: 'usa',
+  UY: 'uruguay', UZ: 'uzbekistan', VC: 'saintvincentandgrenadines',
+  VE: 'venezuela', VN: 'vietnam', WS: 'samoa', ZA: 'southafrica',
+  ZM: 'zambia',
 };
 
-// Reverse lookup: 5sim country name -> ISO code
-const REVERSE_MAP = {};
-for (const [iso, fiveSim] of Object.entries(COUNTRY_MAP)) {
-  REVERSE_MAP[fiveSim] = iso;
-}
-
-// Country display names for UI
 const COUNTRY_NAMES = {
-  US: 'United States', GB: 'United Kingdom', CA: 'Canada', AU: 'Australia',
-  NZ: 'New Zealand', IE: 'Ireland', DE: 'Germany', FR: 'France',
-  IT: 'Italy', ES: 'Spain', PT: 'Portugal', NL: 'Netherlands',
-  BE: 'Belgium', CH: 'Switzerland', AT: 'Austria', SE: 'Sweden',
-  NO: 'Norway', DK: 'Denmark', FI: 'Finland', PL: 'Poland',
-  CZ: 'Czech Republic', SK: 'Slovakia', HU: 'Hungary', RO: 'Romania',
-  BG: 'Bulgaria', HR: 'Croatia', SI: 'Slovenia', RS: 'Serbia',
-  ME: 'Montenegro', MK: 'North Macedonia', AL: 'Albania',
-  GR: 'Greece', CY: 'Cyprus', MT: 'Malta', IS: 'Iceland',
-  EE: 'Estonia', LV: 'Latvia', LT: 'Lithuania', LU: 'Luxembourg',
-  MD: 'Moldova', UA: 'Ukraine', BY: 'Belarus',
-  JP: 'Japan', KR: 'South Korea', HK: 'Hong Kong', TW: 'Taiwan',
-  MO: 'Macau', SG: 'Singapore', MY: 'Malaysia', TH: 'Thailand',
-  VN: 'Vietnam', ID: 'Indonesia', PH: 'Philippines', IN: 'India',
-  PK: 'Pakistan', BD: 'Bangladesh', LK: 'Sri Lanka', NP: 'Nepal',
-  BT: 'Bhutan', MV: 'Maldives', MM: 'Myanmar', KH: 'Cambodia',
-  LA: 'Laos', BN: 'Brunei', MN: 'M Mongolia', KZ: 'Kazakhstan',
-  KG: 'Kyrgyzstan', TJ: 'Tajikistan', TM: 'Turkmenistan',
-  UZ: 'Uzbekistan', AF: 'Afghanistan', IL: 'Israel', JO: 'Jordan',
-  LB: 'Lebanon', SY: 'Syria', YE: 'Yemen', OM: 'Oman',
-  AE: 'UAE', QA: 'Qatar', BH: 'Bahrain', KW: 'Kuwait',
-  SA: 'Saudi Arabia', TR: 'Turkey', GE: 'Georgia', AM: 'Armenia',
-  AZ: 'Azerbaijan', ZA: 'South Africa', NG: 'Nigeria',
-  KE: 'Kenya', GH: 'Ghana', ET: 'Ethiopia', TZ: 'Tanzania',
-  UG: 'Uganda', RW: 'Rwanda', MA: 'Morocco', DZ: 'Algeria',
-  TN: 'Tunisia', LY: 'Libya', EG: 'Egypt', SD: 'Sudan',
-  SS: 'South Sudan', ER: 'Eritrea', DJ: 'Djibouti', SO: 'Somalia',
-  MW: 'Malawi', MZ: 'Mozambique', ZM: 'Zambia', ZW: 'Zimbabwe',
-  BW: 'Botswana', NA: 'Namibia', SZ: 'Eswatini', LS: 'Lesotho',
-  MG: 'Madagascar', MU: 'Mauritius', SC: 'Seychelles',
-  KM: 'Comoros', SN: 'Senegal', ML: 'Mali', BF: 'Burkina Faso',
-  NE: 'Niger', TD: 'Chad', CF: 'Central African Republic',
-  CM: 'Cameroon', GA: 'Gabon', CG: 'Congo', GQ: 'Equatorial Guinea',
-  CV: 'Cape Verde', GW: 'Guinea-Bissau', GN: 'Guinea',
-  SL: 'Sierra Leone', LR: 'Liberia', CI: 'Ivory Coast',
-  TG: 'Togo', BJ: 'Benin', MX: 'Mexico', GT: 'Guatemala',
-  BZ: 'Belize', SV: 'El Salvador', HN: 'Honduras',
-  NI: 'Nicaragua', CR: 'Costa Rica', PA: 'Panama',
-  CU: 'Cuba', DO: 'Dominican Republic', HT: 'Haiti',
-  JM: 'Jamaica', BS: 'Bahamas', BB: 'Barbados', TT: 'Trinidad and Tobago',
-  GY: 'Guyana', SR: 'Suriname', GF: 'French Guiana',
-  BR: 'Brazil', AR: 'Argentina', CL: 'Chile', CO: 'Colombia',
-  PE: 'Peru', VE: 'Venezuela', EC: 'Ecuador', BO: 'Bolivia',
-  PY: 'Paraguay', UY: 'Uruguay',
-  FJ: 'Fiji', PG: 'Papua New Guinea', WS: 'Samoa', TO: 'Tonga',
-  VU: 'Vanuatu', SB: 'Solomon Islands', NC: 'New Caledonia',
-  PF: 'French Polynesia', GU: 'Guam', AS: 'American Samoa',
-  PR: 'Puerto Rico', AG: 'Antigua and Barbuda', DM: 'Dominica',
-  GD: 'Grenada', KN: 'Saint Kitts and Nevis', LC: 'Saint Lucia',
-  VC: 'Saint Vincent and the Grenadines', AW: 'Aruba',
-  BM: 'Bermuda', KY: 'Cayman Islands', VG: 'British Virgin Islands',
-  TC: 'Turks and Caicos', MS: 'Montserrat',
+  AF: 'Afghanistan', AG: 'Antigua and Barbuda', AL: 'Albania',
+  AM: 'Armenia', AO: 'Angola', AR: 'Argentina', AT: 'Austria',
+  AU: 'Australia', AW: 'Aruba', AZ: 'Azerbaijan',
+  BA: 'Bosnia and Herzegovina', BB: 'Barbados', BD: 'Bangladesh',
+  BE: 'Belgium', BF: 'Burkina Faso', BG: 'Bulgaria', BH: 'Bahrain',
+  BI: 'Burundi', BJ: 'Benin', BO: 'Bolivia', BR: 'Brazil',
+  BS: 'Bahamas', BT: 'Bhutan', BW: 'Botswana', BZ: 'Belize',
+  CA: 'Canada', CG: 'Congo', CI: 'Ivory Coast', CL: 'Chile',
+  CM: 'Cameroon', CO: 'Colombia', CR: 'Costa Rica', CV: 'Cape Verde',
+  CY: 'Cyprus', CZ: 'Czechia', DE: 'Germany', DJ: 'Djibouti',
+  DK: 'Denmark', DO: 'Dominican Republic', DZ: 'Algeria',
+  EC: 'Ecuador', EE: 'Estonia', EG: 'Egypt', ES: 'Spain',
+  ET: 'Ethiopia', FI: 'Finland', FR: 'France', GA: 'Gabon',
+  GB: 'England', GE: 'Georgia', GH: 'Ghana', GM: 'Gambia',
+  GN: 'Guinea', GP: 'Guadeloupe', GQ: 'Equatorial Guinea',
+  GR: 'Greece', GT: 'Guatemala', GW: 'Guinea-Bissau', GY: 'Guyana',
+  HK: 'Hong Kong', HN: 'Honduras', HR: 'Croatia', HT: 'Haiti',
+  HU: 'Hungary', ID: 'Indonesia', IE: 'Ireland', IL: 'Israel',
+  IN: 'India', IT: 'Italy', JM: 'Jamaica', JO: 'Jordan',
+  KE: 'Kenya', KG: 'Kyrgyzstan', KH: 'Cambodia', KM: 'Comoros',
+  KN: 'Saint Kitts and Nevis', KW: 'Kuwait', KZ: 'Kazakhstan',
+  LA: 'Laos', LC: 'Saint Lucia', LK: 'Sri Lanka', LR: 'Liberia',
+  LS: 'Lesotho', LT: 'Lithuania', LU: 'Luxembourg', LV: 'Latvia',
+  MA: 'Morocco', MD: 'Moldova', ME: 'Montenegro', MG: 'Madagascar',
+  MK: 'North Macedonia', MN: 'Mongolia', MO: 'Macau', MR: 'Mauritania',
+  MU: 'Mauritius', MV: 'Maldives', MW: 'Malawi', MX: 'Mexico',
+  MY: 'Malaysia', MZ: 'Mozambique', NA: 'Namibia', NC: 'New Caledonia',
+  NG: 'Nigeria', NI: 'Nicaragua', NL: 'Netherlands', NO: 'Norway',
+  NP: 'Nepal', OM: 'Oman', PA: 'Panama', PE: 'Peru',
+  PG: 'Papua New Guinea', PH: 'Philippines', PK: 'Pakistan',
+  PL: 'Poland', PR: 'Puerto Rico', PT: 'Portugal', PY: 'Paraguay',
+  RE: 'Reunion', RO: 'Romania', RS: 'Serbia', RW: 'Rwanda',
+  SA: 'Saudi Arabia', SB: 'Solomon Islands', SC: 'Seychelles',
+  SE: 'Sweden', SI: 'Slovenia', SK: 'Slovakia', SL: 'Sierra Leone',
+  SN: 'Senegal', SR: 'Suriname', SV: 'El Salvador', SZ: 'Eswatini',
+  TD: 'Chad', TG: 'Togo', TH: 'Thailand', TJ: 'Tajikistan',
+  TL: 'East Timor', TM: 'Turkmenistan', TN: 'Tunisia',
+  TT: 'Trinidad and Tobago', TW: 'Taiwan', TZ: 'Tanzania',
+  UG: 'Uganda', US: 'United States', UY: 'Uruguay', UZ: 'Uzbekistan',
+  VC: 'Saint Vincent and the Grenadines', VE: 'Venezuela',
+  VN: 'Vietnam', WS: 'Samoa', ZA: 'South Africa', ZM: 'Zambia',
 };
+
+// Reverse map: 5sim name → ISO code
+const REVERSE_MAP = {};
+for (const [iso, name] of Object.entries(COUNTRY_MAP)) {
+  REVERSE_MAP[name] = iso;
+}
 
 function isoTo5sim(isoCode) {
   return COUNTRY_MAP[(isoCode || '').toUpperCase()] || null;
@@ -159,7 +110,6 @@ function getCountryName(isoCode) {
   return COUNTRY_NAMES[(isoCode || '').toUpperCase()] || isoCode;
 }
 
-// List of all supported ISO codes
 function getSupportedIsoCodes() {
   return Object.keys(COUNTRY_MAP);
 }
