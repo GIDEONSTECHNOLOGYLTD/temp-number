@@ -86,26 +86,25 @@ const CHAINS = {
   },
   USDT_TRC20: {
     addressEnv: 'CRYPTO_USDT_TRC20_ADDRESS',
-    // Tronscan API v2 for TRC20 token transfers
-    apiUrl: (addr) => `https://apilist.tronscanapi.com/api/token_trc20/transfers?relatedAddress=${addr}&limit=50&start=0`,
+    // TronGrid official API for TRC20 token transfers
+    apiUrl: (addr) => `https://api.trongrid.io/v1/accounts/${addr}/transactions/trc20?limit=50&only_confirmed=true`,
     decimals: 6,
     confirmationsNeeded: 20,
     extractTx: (data) => {
-      // USDT TRC20 contract address
       const USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
       const txs = [];
-      for (const tx of (data.token_transfers || data.data || [])) {
-        // Filter for USDT transfers to our address
-        const contract = tx.contract_address || tx.tokenInfo?.tokenId || tx.contractAddress;
-        const to = tx.to_address || tx.to || tx.receiver;
-        const from = tx.from_address || tx.from || tx.owner;
-        const amount = parseFloat(tx.quant || tx.amount || 0) / 1e6;
+      const ourAddress = process.env.CRYPTO_USDT_TRC20_ADDRESS;
+      for (const tx of (data.data || [])) {
+        const contract = tx.token_info?.address || tx.contract_address;
+        const to = tx.to;
+        const from = tx.from;
+        const amount = parseFloat(tx.value || 0) / 1e6;
 
-        if (contract === USDT_CONTRACT && to === process.env.CRYPTO_USDT_TRC20_ADDRESS && amount > 0) {
+        if (contract === USDT_CONTRACT && to === ourAddress && amount > 0) {
           txs.push({
-            txid: tx.transaction_id || tx.transactionHash || tx.hash,
+            txid: tx.transaction_id,
             amount,
-            confirmations: tx.block_timestamp ? 20 : 0,
+            confirmations: 20, // TronGrid only returns confirmed txs
             from,
           });
         }
