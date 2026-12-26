@@ -433,6 +433,42 @@
             gap: 16px;
         }
 
+        .country-search {
+            position: relative;
+            margin-top: 16px;
+        }
+
+        .country-search i {
+            position: absolute;
+            left: 16px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--gray-400);
+            font-size: 14px;
+        }
+
+        .country-search input {
+            width: 100%;
+            padding: 12px 16px 12px 44px;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: var(--radius-md);
+            color: white;
+            font-family: inherit;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        .country-search input:focus {
+            border-color: var(--primary);
+            background: rgba(255,255,255,0.08);
+        }
+
+        .country-search input::placeholder {
+            color: var(--gray-500);
+        }
+
         .country-card {
             display: flex;
             align-items: center;
@@ -973,7 +1009,26 @@
             }
 
             .country-grid {
-                grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+                grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+                gap: 12px;
+            }
+
+            .country-card {
+                padding: 14px;
+                gap: 10px;
+            }
+
+            .country-flag {
+                width: 32px;
+                height: 24px;
+            }
+
+            .country-name {
+                font-size: 13px;
+            }
+
+            .country-price {
+                font-size: 11px;
             }
         }
 
@@ -1032,6 +1087,41 @@
 
             .service-grid {
                 grid-template-columns: repeat(2, 1fr);
+                gap: 10px;
+            }
+
+            .service-card {
+                padding: 16px 10px;
+                gap: 8px;
+            }
+
+            .service-icon {
+                width: 40px;
+                height: 40px;
+                font-size: 18px;
+            }
+
+            .country-grid {
+                grid-template-columns: repeat(2, 1fr);
+                gap: 10px;
+            }
+
+            .country-card {
+                padding: 12px;
+                gap: 8px;
+            }
+
+            .country-flag {
+                width: 28px;
+                height: 21px;
+            }
+
+            .country-name {
+                font-size: 12px;
+            }
+
+            .country-price {
+                font-size: 10px;
             }
 
             .nav-btn {
@@ -1227,6 +1317,10 @@
                     <i class="fas fa-globe"></i>
                     Select Country
                 </h2>
+                <div class="country-search">
+                    <i class="fas fa-search"></i>
+                    <input type="text" id="countrySearch" placeholder="Search countries..." oninput="app.filterCountries(this.value)">
+                </div>
             </div>
             <div class="country-grid" id="countryGrid">
                 <!-- Countries loaded dynamically -->

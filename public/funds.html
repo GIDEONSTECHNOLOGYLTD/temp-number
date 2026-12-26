@@ -623,7 +623,7 @@
         /* Crypto Options */
         .crypto-options {
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: repeat(3, 1fr);
             gap: 12px;
             margin-bottom: 20px;
         }
@@ -704,6 +704,16 @@
             }
 
             .crypto-options {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        @media (max-width: 400px) {
+            .crypto-options {
+                grid-template-columns: 1fr;
+            }
+
+            .amount-grid {
                 grid-template-columns: 1fr;
             }
         }
@@ -891,7 +901,7 @@
                         </div>
 
                         <div id="cryptoForm" style="display: block;">
-                            <div class="crypto-options" style="grid-template-columns: repeat(3, 1fr);">
+                            <div class="crypto-options">
                                 <div class="crypto-option bitcoin active" onclick="selectCrypto('bitcoin')">
                                     <i class="fab fa-bitcoin"></i>
                                     <span>Bitcoin</span>

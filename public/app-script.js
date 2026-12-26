@@ -164,14 +164,31 @@ class TempNumberApp {
         }
     }
 
-    renderCountries() {
+    renderCountries(filter = '') {
         const grid = document.getElementById('countryGrid');
         if (!grid) return;
-        
-        grid.innerHTML = this.countries.map(country => `
+
+        const q = (filter || '').toLowerCase().trim();
+        const filtered = q
+            ? this.countries.filter(c =>
+                c.name.toLowerCase().includes(q) ||
+                c.code.toLowerCase().includes(q) ||
+                (c.fiveSimName && c.fiveSimName.toLowerCase().includes(q))
+            )
+            : this.countries;
+
+        if (filtered.length === 0) {
+            grid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; padding: 40px; color: var(--gray-400);">
+                <i class="fas fa-search" style="font-size: 32px; margin-bottom: 12px; display: block;"></i>
+                No countries match "${filter}"
+            </div>`;
+            return;
+        }
+
+        grid.innerHTML = filtered.map(country => `
             <div class="country-card" data-country="${country.code}" onclick="app.selectCountry('${country.code}')">
-                <img src="https://flagcdn.com/w80/${country.code}.png" 
-                     alt="${country.name}" 
+                <img src="https://flagcdn.com/w80/${country.code}.png"
+                     alt="${country.name}"
                      class="country-flag"
                      onerror="this.style.display='none'">
                 <div class="country-info">
@@ -180,6 +197,10 @@ class TempNumberApp {
                 </div>
             </div>
         `).join('');
+    }
+
+    filterCountries(query) {
+        this.renderCountries(query);
     }
 
     setChannel(channel) {
