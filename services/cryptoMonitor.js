@@ -86,23 +86,28 @@ const CHAINS = {
   },
   USDT_TRC20: {
     addressEnv: 'CRYPTO_USDT_TRC20_ADDRESS',
-    apiUrl: (addr) => `https://apilist.tronscanapi.com/api/account/transactions?address=${addr}&limit=50&start=0`,
+    // Tronscan API v2 for TRC20 token transfers
+    apiUrl: (addr) => `https://apilist.tronscanapi.com/api/token_trc20/transfers?relatedAddress=${addr}&limit=50&start=0`,
     decimals: 6,
     confirmationsNeeded: 20,
     extractTx: (data) => {
+      // USDT TRC20 contract address
+      const USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
       const txs = [];
-      for (const tx of (data.data || [])) {
-        // Filter for USDT TRC20 transfers
-        if (tx.tokenInfo?.tokenId === 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t') {
-          const amount = parseFloat(tx.quant || 0) / 1e6;
-          if (amount > 0 && tx.to === process.env.CRYPTO_USDT_TRC20_ADDRESS) {
-            txs.push({
-              txid: tx.transactionHash || tx.hash,
-              amount,
-              confirmations: tx.block_timestamp ? 20 : 0, // TRON confirms fast
-              from: tx.from,
-            });
-          }
+      for (const tx of (data.token_transfers || data.data || [])) {
+        // Filter for USDT transfers to our address
+        const contract = tx.contract_address || tx.tokenInfo?.tokenId || tx.contractAddress;
+        const to = tx.to_address || tx.to || tx.receiver;
+        const from = tx.from_address || tx.from || tx.owner;
+        const amount = parseFloat(tx.quant || tx.amount || 0) / 1e6;
+
+        if (contract === USDT_CONTRACT && to === process.env.CRYPTO_USDT_TRC20_ADDRESS && amount > 0) {
+          txs.push({
+            txid: tx.transaction_id || tx.transactionHash || tx.hash,
+            amount,
+            confirmations: tx.block_timestamp ? 20 : 0,
+            from,
+          });
         }
       }
       return txs;
@@ -174,8 +179,8 @@ class CryptoMonitor {
       if (this.seenTxids.has(tx.txid)) continue;
       this.seenTxids.add(tx.txid);
 
-      // Find a pending deposit matching this amount (within small tolerance)
-      const pending = await this.findMatchingDeposit(chain, tx.amount);
+      // Find a pending deposit matching this amount (within tolerance)
+      const pending = await this.findMatchingDeposit(chain, tx.amount, address);
       if (!pending) continue;
 
       // Check confirmations
@@ -188,18 +193,37 @@ class CryptoMonitor {
     }
   }
 
-  async findMatchingDeposit(chain, amount) {
-    // Find pending crypto deposit with matching amount (tolerance: 0.000001)
-    const tolerance = 0.000001;
+  async findMatchingDeposit(chain, amount, address) {
+    // Tolerance based on chain decimals — allow for wallet rounding
+    const tolerances = {
+      BTC: 0.00001,      // 1000 satoshis
+      ETH: 0.00001,      // 0.00001 ETH
+      LTC: 0.00001,      // 1000 litoshis
+      USDT_TRC20: 0.01,  // $0.01 USDT
+      BNB: 0.00001,      // 0.00001 BNB
+    };
+    const tolerance = tolerances[chain] || 0.00001;
+
+    // Find pending crypto deposits for this chain
     const pending = await Transaction.find({
       type: 'deposit_pending',
       status: 'pending',
-      description: { $regex: `crypto:${chain}` },
+      'metadata.chain': chain,
     }).sort({ created_at: -1 }).limit(50).lean();
 
     for (const tx of pending) {
-      // Extract expected amount from description or metadata
-      const expectedAmount = parseFloat(tx.metadata?.expectedCryptoAmount || tx.amount);
+      // Match by address first (most precise), then by amount
+      const expectedAddress = tx.metadata?.address;
+      const expectedAmount = parseFloat(tx.metadata?.expectedCryptoAmount || 0);
+
+      // If address matches, check amount with tolerance
+      if (expectedAddress && address && expectedAddress === address) {
+        if (Math.abs(expectedAmount - amount) < tolerance) {
+          return tx;
+        }
+      }
+
+      // Fallback: match by amount alone (within tolerance)
       if (Math.abs(expectedAmount - amount) < tolerance) {
         return tx;
       }

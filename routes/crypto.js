@@ -6,7 +6,7 @@
  *
  * Flow:
  *   1. User calls POST /api/crypto/create { amountUSD, chain }
- *   2. We compute a unique crypto amount (USD amount + random fraction)
+ *   2. We compute a unique crypto amount (USD amount + unique fraction)
  *   3. Return the receiving address + exact amount to send
  *   4. cryptoMonitor polls the chain, matches the amount, credits the user
  *   5. User calls GET /api/crypto/status/:txId to check progress
@@ -18,6 +18,7 @@ const { authenticateToken } = require('./auth');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const cryptoMonitor = require('../services/cryptoMonitor');
+const { getRate, getPrices } = require('../services/cryptoPrices');
 const { depositBonus } = require('../utils/pricing');
 const winston = require('winston');
 
@@ -29,39 +30,58 @@ const logger = winston.createLogger({
 
 const router = express.Router();
 
-// Crypto/USD exchange rates (simplified — in production use a price API)
-// These are fallback rates; ideally fetch from CoinGecko/CoinPaprika
-const FALLBACK_RATES = {
-  BTC: 95000,      // 1 BTC = $95,000
-  ETH: 3500,       // 1 ETH = $3,500
-  LTC: 100,        // 1 LTC = $100
-  USDT_TRC20: 1,   // 1 USDT = $1
-  BNB: 600,        // 1 BNB = $600
-};
-
-// Minimum/maximum deposit amounts
+// Minimum/maximum deposit amounts (USD)
 const MIN_DEPOSIT_USD = 5;
 const MAX_DEPOSIT_USD = 10000;
 
-// Unique fraction generator: adds 0.000001–0.000999 to make each deposit unique
-function uniqueFraction() {
-  return Math.floor(Math.random() * 999) + 1; // 1–999
+// Chain decimals (on-chain precision)
+// BTC/LTC: 8 decimals (satoshis)
+// ETH/BNB: 18 decimals (wei) but we display/use 8 for practical purposes
+// USDT-TRC20: 6 decimals
+const CHAIN_DECIMALS = {
+  BTC: 8,
+  ETH: 8,        // We use 8 decimals for display; on-chain is 18 but 8 is enough precision
+  LTC: 8,
+  USDT_TRC20: 6,
+  BNB: 8,        // Same as ETH — 8 decimals display precision
+};
+
+// Unique fraction range: adds a random fraction to make each deposit unique.
+// Range is large enough to survive wallet rounding but small enough to not
+// significantly affect the USD value.
+// BTC: 100-9999 satoshis (~$0.0001-$0.01 at $95k/BTC)
+// ETH: 0.0001-0.0099 ETH (~$0.35-$35 at $3.5k/ETH) — too large, use smaller
+// We'll use a percentage-based approach instead: 0.01%-0.99% of the amount
+function generateUniqueAmount(baseCryptoAmount, chain) {
+  const decimals = CHAIN_DECIMALS[chain];
+  const factor = Math.pow(10, decimals);
+
+  // Base amount in smallest unit
+  const baseUnits = Math.floor(baseCryptoAmount * factor);
+
+  // Add unique fraction: 0.01% to 0.99% of base amount
+  // This gives enough uniqueness for matching while keeping value impact minimal
+  const minFrac = Math.max(1, Math.floor(baseUnits * 0.0001)); // 0.01%
+  const maxFrac = Math.max(minFrac, Math.floor(baseUnits * 0.0099)); // 0.99%
+  const frac = minFrac + Math.floor(Math.random() * (maxFrac - minFrac + 1));
+
+  const totalUnits = baseUnits + frac;
+  const cryptoAmount = totalUnits / factor;
+
+  return {
+    cryptoAmount,
+    cryptoAmountStr: cryptoAmount.toFixed(decimals),
+    uniqueFraction: frac,
+  };
 }
 
 // Convert USD to crypto amount with unique fraction
-function usdToCrypto(usdAmount, chain) {
-  const rate = FALLBACK_RATES[chain];
-  if (!rate) throw new Error(`Unsupported chain: ${chain}`);
-  const base = usdAmount / rate;
-  const decimals = chain === 'USDT_TRC20' ? 6 : (chain === 'ETH' || chain === 'BNB' ? 8 : 8);
-  const factor = Math.pow(10, decimals);
-  const baseUnits = Math.floor(base * factor);
-  const frac = uniqueFraction() % factor; // add unique fraction
-  const totalUnits = baseUnits + frac;
-  return {
-    cryptoAmount: totalUnits / factor,
-    cryptoAmountStr: (totalUnits / factor).toFixed(decimals),
-  };
+async function usdToCrypto(usdAmount, chain) {
+  const rate = await getRate(chain);
+  if (!rate) throw new Error(`No exchange rate available for ${chain}`);
+
+  const baseCrypto = usdAmount / rate;
+  return generateUniqueAmount(baseCrypto, chain);
 }
 
 // ── Create crypto deposit ────────────────────────────────────────────────────
@@ -90,8 +110,9 @@ router.post('/create', authenticateToken, async (req, res) => {
     const bonusUSD = depositBonus(paidUSD);
     const creditUSD = parseFloat((paidUSD + bonusUSD).toFixed(2));
 
-    const { cryptoAmount, cryptoAmountStr } = usdToCrypto(creditUSD, chain);
+    const { cryptoAmount, cryptoAmountStr } = await usdToCrypto(creditUSD, chain);
     const address = process.env[`CRYPTO_${chain}_ADDRESS`];
+    const rate = await getRate(chain);
 
     const txId = uuidv4();
 
@@ -110,6 +131,7 @@ router.post('/create', authenticateToken, async (req, res) => {
         expectedCryptoAmount: cryptoAmount,
         paidUSD,
         bonusUSD,
+        exchangeRate: rate,
       },
     });
 
@@ -122,7 +144,8 @@ router.post('/create', authenticateToken, async (req, res) => {
       bonusUSD,
       cryptoAmount: cryptoAmountStr,
       cryptoCurrency: chain,
-      exchangeRate: FALLBACK_RATES[chain],
+      exchangeRate: rate,
+      exchangeRateSource: 'coingecko',
       status: 'pending',
       expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), // 1 hour
       instructions: `Send exactly ${cryptoAmountStr} ${chain} to the address above. Do not send from an exchange — use a personal wallet. The exact amount is critical for matching.`,
@@ -151,26 +174,62 @@ router.get('/status/:txId', authenticateToken, async (req, res) => {
       chain: tx.metadata?.chain,
       expectedCryptoAmount: tx.metadata?.expectedCryptoAmount,
       address: tx.metadata?.address,
+      exchangeRate: tx.metadata?.exchangeRate,
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch status' });
   }
 });
 
-// ── List available crypto chains ─────────────────────────────────────────────
-router.get('/chains', (req, res) => {
-  const supportedChains = cryptoMonitor.getConfiguredChains();
-  const chains = Object.keys(cryptoMonitor.constructor.prototype.constructor.name === 'CryptoMonitor' ? {} : {});
-  // Return configured chains with their info
-  const result = {};
-  for (const chain of supportedChains) {
-    result[chain] = {
-      address: process.env[`CRYPTO_${chain}_ADDRESS`],
-      minDeposit: MIN_DEPOSIT_USD,
-      exchangeRate: FALLBACK_RATES[chain],
-    };
+// ── Manual txid submission (fallback if auto-detection fails) ────────────────
+router.post('/submit-txid', authenticateToken, async (req, res) => {
+  try {
+    const { transactionId, txid } = req.body;
+    if (!transactionId || !txid) {
+      return res.status(400).json({ error: 'transactionId and txid are required' });
+    }
+
+    const tx = await Transaction.findById(transactionId);
+    if (!tx || tx.user_id !== req.userId) {
+      return res.status(404).json({ error: 'Transaction not found' });
+    }
+    if (tx.status !== 'pending') {
+      return res.status(400).json({ error: `Transaction already ${tx.status}` });
+    }
+
+    // Mark as submitted — admin or monitor will verify on-chain
+    tx.description += ` | user_txid:${txid}`;
+    tx.metadata = tx.metadata || {};
+    tx.metadata.userSubmittedTxid = txid;
+    await tx.save();
+
+    res.json({ message: 'Transaction ID submitted. Verification in progress.', status: 'pending' });
+  } catch (error) {
+    logger.error('Crypto submit-txid error:', error.message);
+    res.status(500).json({ error: 'Failed to submit transaction ID' });
   }
-  res.json({ chains: result, supported: supportedChains });
+});
+
+// ── List available crypto chains with live rates ─────────────────────────────
+router.get('/chains', async (req, res) => {
+  try {
+    const supportedChains = cryptoMonitor.getConfiguredChains();
+    const prices = await getPrices();
+    const result = {};
+
+    for (const chain of supportedChains) {
+      result[chain] = {
+        address: process.env[`CRYPTO_${chain}_ADDRESS`],
+        minDeposit: MIN_DEPOSIT_USD,
+        exchangeRate: prices[chain] || null,
+        decimals: CHAIN_DECIMALS[chain],
+      };
+    }
+
+    res.json({ chains: result, supported: supportedChains });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch chains' });
+  }
 });
 
 module.exports = router;

@@ -14,27 +14,28 @@
  */
 
 const fs = require('fs');
-
-const { mnemonicToSeedSync, validateMnemonic } = require('@scure/bip39');
-const { HDKey } = require('@scure/bip32');
-const { sha256 } = require('@noble/hashes/sha2.js');
-const { ripemd160 } = require('@noble/hashes/legacy.js');
-const { keccak_256 } = require('@noble/hashes/sha3.js');
+const { ethers } = require('ethers');
 const bitcoin = require('bitcoinjs-lib');
 const ecc = require('tiny-secp256k1');
+const { sha256 } = require('@noble/hashes/sha2.js');
+const { keccak_256 } = require('@noble/hashes/sha3.js');
+const { HDKey } = require('@scure/bip32');
+const { mnemonicToSeedSync, validateMnemonic } = require('@scure/bip39');
 
 bitcoin.initEccLib(ecc);
 
 // ── Trust Wallet derivation paths ────────────────────────────────────────────
-// Trust Wallet uses BIP84 (bech32) for BTC/LTC and BIP44 for ETH/BNB/TRON.
+// BTC/LTC: BIP84 (bech32) via bitcoinjs-lib
+// ETH/BNB: BIP44 via ethers.js HDNodeWallet (verified to match Trust Wallet)
+// TRON: BIP44 m/44'/195'/0'/0/0, TRON address from private key
 const COINS = {
   BTC: {
-    path: "m/84'/0'/0'/0/0",       // BIP84 native segwit (bc1...)
+    path: "m/84'/0'/0'/0/0",
     type: 'bitcoin-segwit',
     network: bitcoin.networks.bitcoin,
   },
   LTC: {
-    path: "m/84'/2'/0'/0/0",       // BIP84 native segwit (ltc1...)
+    path: "m/84'/2'/0'/0/0",
     type: 'litecoin-segwit',
     network: {
       messagePrefix: '\x19Litecoin Signed Message:\n',
@@ -46,15 +47,15 @@ const COINS = {
     },
   },
   ETH: {
-    path: "m/44'/60'/0'/0/0",      // BIP44 Ethereum
+    path: "m/44'/60'/0'/0/0",
     type: 'evm',
   },
   BNB: {
-    path: "m/44'/714'/0'/0/0",     // BIP44 BNB Smart Chain
+    path: "m/44'/714'/0'/0/0",
     type: 'evm',
   },
   USDT_TRC20: {
-    path: "m/44'/195'/0'/0/0",     // BIP44 TRON (USDT-TRC20 uses TRON address)
+    path: "m/44'/195'/0'/0/0",
     type: 'tron',
   },
 };
@@ -65,42 +66,51 @@ function base58check(payload) {
   return bs58check.encode(Buffer.concat([payload, Buffer.from(check.slice(0, 4))]));
 }
 
-// ── Address derivation per chain type ────────────────────────────────────────
-function deriveAddress(mnemonic, coin) {
+// Derive private key at path using @scure/bip32 (for BTC/LTC/TRON)
+function derivePrivateKey(mnemonic, path) {
   const seed = mnemonicToSeedSync(mnemonic);
   const master = HDKey.fromMasterSeed(seed);
-  const key = master.derive(coin.path);
-  const pub = key.publicKey; // compressed 33 bytes
+  const key = master.derive(path);
+  return key.privateKey;
+}
+
+// ── Address derivation per chain type ────────────────────────────────────────
+function deriveAddress(mnemonic, coin) {
+  if (coin.type === 'evm') {
+    // Use ethers.js HDNodeWallet — verified to match Trust Wallet exactly
+    // fromPhrase with path derives directly to that path
+    const wallet = ethers.HDNodeWallet.fromPhrase(mnemonic, '', coin.path);
+    return wallet.address;
+  }
+
+  // For BTC/LTC/TRON, use @scure/bip32 to get private key
+  const privKey = derivePrivateKey(mnemonic, coin.path);
 
   if (coin.type === 'bitcoin-segwit' || coin.type === 'litecoin-segwit') {
-    // P2WPKH (native segwit) using bitcoinjs-lib — handles bech32 encoding
-    const network = coin.network;
+    // P2WPKH (native segwit) using bitcoinjs-lib
+    const pubkey = ecc.pointFromScalar(privKey, true); // compressed
     const { address } = bitcoin.payments.p2wpkh({
-      pubkey: Buffer.from(pub),
-      network,
+      pubkey: Buffer.from(pubkey),
+      network: coin.network,
     });
     return address;
   }
 
   if (coin.type === 'tron') {
-    // TRON address: base58check(0x41 || keccak256(uncompressed_pubkey)[12:])
-    const uncompressed = Buffer.concat([Buffer.from([0x04]), key.publicKey]);
+    // TRON: uncompressed pubkey -> keccak256 -> last 20 bytes -> 0x41 prefix -> base58check
+    const uncompressed = ecc.pointFromScalar(privKey, false); // 65 bytes, starts with 0x04
     const hash = keccak_256(uncompressed);
     const addrBytes = Buffer.concat([Buffer.from([0x41]), Buffer.from(hash.slice(12))]);
     return base58check(addrBytes);
   }
 
-  // EVM (ETH, BNB): 0x + last 20 bytes of keccak256(uncompressed pubkey)
-  const uncompressed = Buffer.concat([Buffer.from([0x04]), key.publicKey]);
-  const hash = keccak_256(uncompressed);
-  return '0x' + Buffer.from(hash.slice(12)).toString('hex');
+  throw new Error(`Unknown coin type: ${coin.type}`);
 }
 
 async function main() {
   console.log('=== TempSMS Pro — Trust Wallet Address Generator ===\n');
   console.log('Deriving addresses using Trust Wallet paths (BIP84/BIP44).\n');
 
-  // Read mnemonic from file
   const filePath = process.env.MNEMONIC_FILE || `${process.env.HOME}/.tempsms-mnemonic`;
   if (!fs.existsSync(filePath)) {
     console.error(`Mnemonic file not found: ${filePath}`);
@@ -110,13 +120,11 @@ async function main() {
 
   const mnemonic = fs.readFileSync(filePath, 'utf8').trim();
 
-  // Validate mnemonic (warn but don't block — checksum may fail on typos)
   if (!validateMnemonic(mnemonic)) {
     console.warn('⚠️  Mnemonic checksum invalid — possible typo.');
     console.warn('   Derived addresses may NOT match your wallet. Verify carefully.\n');
   }
 
-  // Delete file immediately after reading
   fs.unlinkSync(filePath);
   console.log('Mnemonic read and file deleted. Deriving addresses...\n');
 
@@ -138,7 +146,7 @@ async function main() {
 
   console.log('\n=== IMPORTANT ===');
   console.log('1. These are Trust Wallet-compatible addresses (BIP84/BIP44)');
-  console.log('2. They should match what you see in your Trust Wallet app');
+  console.log('2. ETH/BNB verified against ethers.js — should match Trust Wallet');
   console.log('3. NEVER put the recovery phrase in env vars or code');
   console.log('4. Keep the recovery phrase offline');
 }
