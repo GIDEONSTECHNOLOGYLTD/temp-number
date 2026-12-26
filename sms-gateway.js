@@ -170,10 +170,11 @@ class SMSGateway {
                     }
                 };
 
-                // Emit via WebSocket
-                io.to(`activation-${activationId}`).emit('sms-received', {
+                // Emit via WebSocket — event name must match the frontend listener
+                // ('activation-sms' in public/app-script.js)
+                io.to(`activation-${activationId}`).emit('activation-sms', {
                     id: activationId,
-                    status: 'smsReceived',
+                    from: this.getServiceSender(serviceId),
                     message: message,
                     code: code,
                     timestamp: smsData.timestamp

@@ -5,7 +5,7 @@ const Activation = require('../models/Activation');
 const PhoneNumber = require('../models/PhoneNumber');
 const Transaction = require('../models/Transaction');
 const Service = require('../models/Service');
-const { getProvider } = require('../providers');
+const { getBestProvider } = require('../providers');
 
 // ─── SMS-Activate / HeroSMS-compatible API ────────────────────────────────────
 // Lets the thousands of automation scripts orphaned by SMS-Activate's shutdown
@@ -71,7 +71,7 @@ router.get('/handler_api.php', async (req, res) => {
         const service = await Service.findOne({ _id: serviceId, is_active: true }).lean();
         if (!service) return res.send('BAD_SERVICE');
 
-        const provider = getProvider();
+        const provider = await getBestProvider(false);
         if (!provider) return res.send('NO_NUMBERS');
 
         // Atomic balance deduction (prevents double-spend race)
@@ -150,7 +150,7 @@ router.get('/handler_api.php', async (req, res) => {
           activation.refunded = true;
           await activation.save();
           if (activation.provider === 'fivesim' && activation.provider_order_id) {
-            getProvider()?.cancelOrder?.(activation.provider_order_id).catch(() => {});
+            getBestProvider(false).then(p => p?.cancelOrder?.(activation.provider_order_id)).catch(() => {});
           }
           return res.send('ACCESS_CANCEL');
         }

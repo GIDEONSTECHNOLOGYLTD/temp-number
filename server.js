@@ -41,6 +41,9 @@ const logger = winston.createLogger({
 });
 
 const app = express();
+// Hostless (and most PaaS) terminate TLS at a proxy — trust X-Forwarded-For
+// so rate limiting and logs see real client IPs instead of the proxy's.
+app.set('trust proxy', 1);
 const server = createServer(app);
 const io = new Server(server, {
   cors: {
@@ -82,7 +85,11 @@ const limiter = rateLimit({
 app.use('/api/', limiter);
 
 // Body parsing middleware
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+  limit: '10mb',
+  // Keep the raw body for webhook signature verification (Paystack signs raw bytes)
+  verify: (req, res, buf) => { req.rawBody = buf; }
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Serve static files

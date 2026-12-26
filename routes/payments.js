@@ -80,8 +80,10 @@ router.get('/paystack/verify/:reference', async (req, res) => {
 
 router.post('/paystack/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
   try {
+    // Paystack signs the raw request body — prefer the captured rawBody
+    const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body);
     const hash = crypto.createHmac('sha512', process.env.PAYSTACK_SECRET_KEY)
-      .update(JSON.stringify(req.body)).digest('hex');
+      .update(rawBody).digest('hex');
     if (hash !== req.headers['x-paystack-signature']) return res.status(401).send('Invalid signature');
 
     const event = req.body;

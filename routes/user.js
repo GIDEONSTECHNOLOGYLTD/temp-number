@@ -57,45 +57,36 @@ router.get('/transactions', authenticateToken, async (req, res) => {
   }
 });
 
-// Add funds (simplified - in production integrate with Stripe/PayPal)
+// Manual deposit request — recorded as pending and credited only after an
+// admin confirms it (see /api/admin/crypto-pending). Real card payments go
+// through /api/payments/paystack/initialize instead.
 router.post('/add-funds', authenticateToken, async (req, res) => {
   try {
     const { amount, paymentMethod } = req.body;
 
-    if (!amount || amount <= 0) {
-      return res.status(400).json({ error: 'Valid amount required' });
+    if (!amount || amount <= 0 || amount > 10000) {
+      return res.status(400).json({ error: 'Valid amount required (max $10,000)' });
     }
 
-    const user = await db.getUserById(req.userId);
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    // Calculate new balance
-    const newBalance = user.balance + parseFloat(amount);
-
-    // Update user balance
-    await db.updateUserBalance(req.userId, newBalance);
-
-    // Record transaction
     await db.addTransaction({
       id: uuidv4(),
       user_id: req.userId,
-      type: 'deposit',
+      type: 'deposit_pending',
       amount: parseFloat(amount),
-      description: `Added funds via ${paymentMethod || 'manual'}`,
-      status: 'completed'
+      description: `Manual deposit request via ${paymentMethod || 'manual'}`,
+      status: 'pending'
     });
 
     res.json({
       success: true,
-      newBalance,
-      amount: parseFloat(amount)
+      pending: true,
+      amount: parseFloat(amount),
+      message: 'Deposit request submitted. Your balance will be credited once confirmed.'
     });
 
   } catch (error) {
     console.error('Error adding funds:', error);
-    res.status(500).json({ error: 'Failed to add funds' });
+    res.status(500).json({ error: 'Failed to submit deposit' });
   }
 });
 

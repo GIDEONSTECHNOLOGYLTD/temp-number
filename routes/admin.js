@@ -317,7 +317,7 @@ router.put('/services/:id', adminAuth, async (req, res) => {
 // List pending manual crypto deposits
 router.get('/crypto-pending', adminAuth, async (req, res) => {
   try {
-    const pending = await Transaction.find({ type: 'crypto_manual_pending', status: 'pending' })
+    const pending = await Transaction.find({ type: { $in: ['crypto_manual_pending', 'deposit_pending'] }, status: 'pending' })
       .sort({ created_at: -1 })
       .lean();
     const users = await User.find({ _id: { $in: pending.map(p => p.user_id) } }).select('email name').lean();
@@ -338,7 +338,7 @@ router.get('/crypto-pending', adminAuth, async (req, res) => {
 // Confirm a manual crypto deposit and credit the user
 router.post('/crypto-pending/:id/confirm', adminAuth, async (req, res) => {
   try {
-    const tx = await Transaction.findOne({ _id: req.params.id, type: 'crypto_manual_pending', status: 'pending' });
+    const tx = await Transaction.findOne({ _id: req.params.id, type: { $in: ['crypto_manual_pending', 'deposit_pending'] }, status: 'pending' });
     if (!tx) return res.status(404).json({ error: 'Pending deposit not found' });
 
     await User.updateOne({ _id: tx.user_id }, { $inc: { balance: tx.amount } });
@@ -355,7 +355,7 @@ router.post('/crypto-pending/:id/confirm', adminAuth, async (req, res) => {
 // Reject a manual crypto deposit
 router.post('/crypto-pending/:id/reject', adminAuth, async (req, res) => {
   try {
-    const tx = await Transaction.findOne({ _id: req.params.id, type: 'crypto_manual_pending', status: 'pending' });
+    const tx = await Transaction.findOne({ _id: req.params.id, type: { $in: ['crypto_manual_pending', 'deposit_pending'] }, status: 'pending' });
     if (!tx) return res.status(404).json({ error: 'Pending deposit not found' });
 
     tx.status = 'rejected';

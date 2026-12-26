@@ -46,7 +46,7 @@ router.post('/', authenticateToken, [
     const provider = await getBestProvider(false);
 
     if (!provider) {
-      await refundUser('no funded SIM-backed provider');
+      // No balance has been deducted yet — nothing to refund.
       return res.status(502).json({
         error: '5SIM is not funded. We stopped using Twilio for activations because those numbers are often rejected by WhatsApp/Telegram. Top up 5SIM to resume real activations.'
       });
