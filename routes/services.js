@@ -1,8 +1,11 @@
 const express = require('express');
 const Database = require('../database');
+const { getSupportedIsoCodes, getCountryName, isoTo5sim } = require('../utils/countries');
+const FiveSimProvider = require('../providers/fivesim');
 
 const router = express.Router();
 const db = new Database();
+const fivesim = new FiveSimProvider();
 
 // Public success-rate stats per service — the transparency competitors lack.
 // rate = delivered codes / completed attempts (cancelled before delivery still counts as attempt)
@@ -42,27 +45,16 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Get all countries
+// Get all countries — sourced from 5sim's supported country list
 router.get('/countries', async (req, res) => {
   try {
-    const phoneNumbers = await db.getPhoneNumbers();
-    
-    // Group unique countries
-    const countriesMap = new Map();
-    phoneNumbers.forEach(p => {
-      if (!countriesMap.has(p.country_code)) {
-        countriesMap.set(p.country_code, {
-          code: p.country_code.toLowerCase(),
-          name: p.country_name,
-          availableNumbers: 0
-        });
-      }
-      countriesMap.get(p.country_code).availableNumbers++;
-    });
-
-    const countries = Array.from(countriesMap.values()).sort((a, b) => 
-      a.name.localeCompare(b.name)
-    );
+    const isoCodes = getSupportedIsoCodes();
+    const countries = isoCodes.map(iso => ({
+      code: iso.toLowerCase(),
+      name: getCountryName(iso),
+      fiveSimName: isoTo5sim(iso),
+      availableNumbers: 0, // 5sim provides numbers on-demand per activation
+    })).sort((a, b) => a.name.localeCompare(b.name));
 
     res.json(countries);
   } catch (error) {
@@ -71,26 +63,24 @@ router.get('/countries', async (req, res) => {
   }
 });
 
-// Get pricelist by services
+// Get pricelist by services — all 5sim countries
 router.get('/pricelist', async (req, res) => {
   try {
     const services = await db.getServices();
-    const phoneNumbers = await db.getPhoneNumbers();
-    
-    // Group countries
-    const countries = [...new Set(phoneNumbers.map(p => ({
-      code: p.country_code,
-      name: p.country_name
-    })))];
+    const isoCodes = getSupportedIsoCodes();
+    const countries = isoCodes.map(iso => ({
+      code: iso.toLowerCase(),
+      name: getCountryName(iso),
+    }));
 
     const pricelist = services.map(service => ({
       serviceId: service.id,
       serviceName: service.name,
       countries: countries.map(country => ({
-        countryId: country.code.toLowerCase(),
+        countryId: country.code,
         countryName: country.name,
         price: service.price,
-        available: true
+        available: true,
       }))
     }));
 
@@ -101,28 +91,22 @@ router.get('/pricelist', async (req, res) => {
   }
 });
 
-// Get pricelist by countries
+// Get pricelist by countries — all 5sim countries
 router.get('/pricelist/countries', async (req, res) => {
   try {
     const services = await db.getServices();
-    const phoneNumbers = await db.getPhoneNumbers();
-    
-    // Group by countries
-    const countries = [...new Set(phoneNumbers.map(p => p.country_code))];
-    
-    const pricelist = countries.map(countryCode => {
-      const country = phoneNumbers.find(p => p.country_code === countryCode);
-      return {
-        countryId: countryCode.toLowerCase(),
-        countryName: country.country_name,
-        services: services.map(service => ({
-          serviceId: service.id,
-          serviceName: service.name,
-          price: service.price,
-          available: true
-        }))
-      };
-    });
+    const isoCodes = getSupportedIsoCodes();
+
+    const pricelist = isoCodes.map(iso => ({
+      countryId: iso.toLowerCase(),
+      countryName: getCountryName(iso),
+      services: services.map(service => ({
+        serviceId: service.id,
+        serviceName: service.name,
+        price: service.price,
+        available: true,
+      }))
+    }));
 
     res.json(pricelist);
   } catch (error) {
@@ -135,23 +119,27 @@ router.get('/pricelist/countries', async (req, res) => {
 router.get('/:serviceId/countries/:countryId', async (req, res) => {
   try {
     const { serviceId, countryId } = req.params;
-    
+
     const services = await db.getServices();
     const service = services.find(s => s.id === serviceId);
-    
+
     if (!service) {
       return res.status(404).json({ error: 'Service not found' });
     }
 
-    const phoneNumbers = await db.getPhoneNumbers(countryId.toUpperCase());
-    
+    // Check if country is supported by 5sim
+    const fiveSimCountry = isoTo5sim(countryId.toUpperCase());
+    if (!fiveSimCountry) {
+      return res.status(404).json({ error: 'Country not supported' });
+    }
+
     res.json({
       serviceId: service.id,
       serviceName: service.name,
       countryId: countryId.toLowerCase(),
       price: service.price,
-      available: phoneNumbers.length > 0,
-      availableNumbers: phoneNumbers.length
+      available: true,
+      availableNumbers: 0, // 5sim provides on-demand
     });
   } catch (error) {
     req.logger.error('Error getting service availability:', error);

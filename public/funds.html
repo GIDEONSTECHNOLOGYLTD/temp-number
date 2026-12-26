@@ -757,43 +757,49 @@
                 <div>
                     <div class="section-label">Payment Method</div>
                     <div class="payment-grid">
-                        <div class="payment-card active" data-method="card" onclick="selectMethod('card')">
-                            <div class="payment-icon">
-                                <i class="fas fa-credit-card"></i>
-                            </div>
-                            <div class="payment-info">
-                                <div class="payment-name">Credit Card</div>
-                                <div class="payment-desc">Visa, Mastercard, Amex</div>
-                            </div>
-                            <div class="payment-check">
-                                <i class="fas fa-check"></i>
-                            </div>
-                        </div>
-
-                        <div class="payment-card" data-method="paypal" onclick="selectMethod('paypal')">
-                            <div class="payment-icon" style="color: #00c3f7;">
-                                <i class="fas fa-university"></i>
-                            </div>
-                            <div class="payment-info">
-                                <div class="payment-name">Bank / Mobile Money</div>
-                                <div class="payment-desc">Via Paystack checkout</div>
-                            </div>
-                            <div class="payment-check">
-                                <i class="fas fa-check"></i>
-                            </div>
-                        </div>
-
-                        <div class="payment-card" data-method="crypto" onclick="selectMethod('crypto')">
+                        <div class="payment-card active" data-method="crypto" onclick="selectMethod('crypto')">
                             <div class="payment-icon" style="color: #f7931a;">
                                 <i class="fab fa-bitcoin"></i>
                             </div>
                             <div class="payment-info">
                                 <div class="payment-name">Cryptocurrency</div>
-                                <div class="payment-desc">BTC, ETH & more</div>
+                                <div class="payment-desc">BTC, ETH, BNB, MATIC, LTC, USDT</div>
                             </div>
                             <div class="payment-check">
                                 <i class="fas fa-check"></i>
                             </div>
+                        </div>
+
+                        <div class="payment-card" style="opacity: 0.5; cursor: not-allowed;" data-method="card" onclick="showComingSoon('card')">
+                            <div class="payment-icon">
+                                <i class="fas fa-credit-card"></i>
+                            </div>
+                            <div class="payment-info">
+                                <div class="payment-name">Credit Card</div>
+                                <div class="payment-desc">Coming soon</div>
+                            </div>
+                            <div class="payment-check">
+                                <i class="fas fa-clock"></i>
+                            </div>
+                        </div>
+
+                        <div class="payment-card" style="opacity: 0.5; cursor: not-allowed;" data-method="paypal" onclick="showComingSoon('paypal')">
+                            <div class="payment-icon" style="color: #00c3f7;">
+                                <i class="fas fa-university"></i>
+                            </div>
+                            <div class="payment-info">
+                                <div class="payment-name">Bank / Mobile Money</div>
+                                <div class="payment-desc">Coming soon</div>
+                            </div>
+                            <div class="payment-check">
+                                <i class="fas fa-clock"></i>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="margin-top: 16px; padding: 12px; background: rgba(99,102,241,0.1); border-radius: 8px; border: 1px solid rgba(99,102,241,0.2);">
+                        <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--primary);">
+                            <i class="fas fa-info-circle"></i>
+                            <span><strong>Crypto payments only</strong> — Card and bank transfers coming soon. All deposits are processed on-chain with real-time confirmation.</span>
                         </div>
                     </div>
                 </div>
@@ -894,21 +900,21 @@
                                     <i class="fab fa-ethereum"></i>
                                     <span>Ethereum</span>
                                 </div>
-                                <div class="crypto-option usdt_erc20" onclick="selectCrypto('usdt_erc20')">
-                                    <i class="fas fa-coins" style="color: #26a17b;"></i>
-                                    <span>USDT (ETH)</span>
+                                <div class="crypto-option bnb" onclick="selectCrypto('bnb')">
+                                    <i class="fas fa-coins" style="color: #f0b90b;"></i>
+                                    <span>BNB</span>
                                 </div>
-                                <div class="crypto-option avax" onclick="selectCrypto('avax')">
-                                    <i class="fas fa-coins" style="color: #e84142;"></i>
-                                    <span>AVAX</span>
-                                </div>
-                                <div class="crypto-option pol" onclick="selectCrypto('pol')">
+                                <div class="crypto-option matic" onclick="selectCrypto('matic')">
                                     <i class="fas fa-coins" style="color: #8247e5;"></i>
                                     <span>MATIC (Polygon)</span>
                                 </div>
-                                <div class="crypto-option usdt_polygon" onclick="selectCrypto('usdt_polygon')">
+                                <div class="crypto-option ltc" onclick="selectCrypto('ltc')">
+                                    <i class="fas fa-coins" style="color: #345d9d;"></i>
+                                    <span>Litecoin</span>
+                                </div>
+                                <div class="crypto-option usdt_trc20" onclick="selectCrypto('usdt_trc20')">
                                     <i class="fas fa-coins" style="color: #26a17b;"></i>
-                                    <span>USDT (Polygon)</span>
+                                    <span>USDT (TRC20)</span>
                                 </div>
                             </div>
                             <div id="cryptoAddressBox" style="display:none; margin: 16px 0; padding: 16px; background: rgba(0,0,0,0.3); border-radius: 12px;">
@@ -966,7 +972,7 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="/telegram-app.js?v=3"></script>
     <script>
-        let selectedMethod = 'card';
+        let selectedMethod = 'crypto';
         let selectedAmount = 25;
         let customAmount = null;
         let selectedCrypto = 'bitcoin';
@@ -980,6 +986,11 @@
         };
 
         function selectMethod(method) {
+            // Only crypto is available — block card/paypal
+            if (method !== 'crypto') {
+                showComingSoon(method);
+                return;
+            }
             selectedMethod = method;
             document.querySelectorAll('.payment-card').forEach(card => card.classList.remove('active'));
             document.querySelector(`[data-method="${method}"]`).classList.add('active');
@@ -1022,11 +1033,16 @@
         const cryptoChainMap = {
             bitcoin: 'BTC',
             ethereum: 'ETH',
-            usdt_erc20: 'USDT_TRC20', // TODO: ERC20 support later
-            avax: 'BNB', // fallback
-            pol: 'MATIC',
-            usdt_polygon: 'USDT_TRC20', // fallback
+            bnb: 'BNB',
+            matic: 'MATIC',
+            ltc: 'LTC',
+            usdt_trc20: 'USDT_TRC20',
         };
+
+        function showComingSoon(method) {
+            const names = { card: 'Credit Card', paypal: 'Bank / Mobile Money' };
+            showToast(`${names[method] || method} payments coming soon. Please use Cryptocurrency.`, 'info');
+        }
 
         function getToken() {
             return localStorage.getItem('token');
@@ -1114,45 +1130,19 @@
 
         function processPayment(e) {
             e.preventDefault();
-            
+
             let amount = selectedAmount === 'custom' ? (customAmount || 0) : selectedAmount;
-            
+
             if (amount < 5) {
                 showToast('Minimum deposit amount is $5', 'error');
                 return;
             }
 
-            if (selectedMethod === 'crypto') {
+            // Crypto-only mode: always generate crypto address
+            if (selectedMethod === 'crypto' || true) {
                 generateCryptoAddress();
                 return;
             }
-
-            document.getElementById('loadingOverlay').classList.add('active');
-
-            const token = getToken();
-            if (!token) {
-                document.getElementById('loadingOverlay').classList.remove('active');
-                window.location.href = '/app/create-account';
-                return;
-            }
-
-            // Real payment: Paystack hosted checkout (card). Balance is credited
-            // server-side by /api/payments/paystack/verify after payment succeeds.
-            fetch('/api/payments/paystack/initialize', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                body: JSON.stringify({ amount })
-            }).then(r => r.json()).then(data => {
-                document.getElementById('loadingOverlay').classList.remove('active');
-                if (data.authorizationUrl) {
-                    window.location.href = data.authorizationUrl;
-                } else {
-                    showToast(data.error || 'Payment initialization failed', 'error');
-                }
-            }).catch(() => {
-                document.getElementById('loadingOverlay').classList.remove('active');
-                showToast('Payment initialization failed. Please try again.', 'error');
-            });
         }
 
         function showToast(message, type = 'success') {

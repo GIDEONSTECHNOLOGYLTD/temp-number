@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { isoTo5sim, getCountryName, getSupportedIsoCodes } = require('../utils/countries');
 
 // 5sim.net provider — non-VoIP (SIM-backed) numbers, accepted by WhatsApp/Telegram/Google.
 // Unlike Twilio there is no owned number pool and no webhooks:
@@ -18,10 +19,7 @@ class FiveSimProvider {
     this.numberCostUsd = 0.02; // varies by country/product; ~$0.014–0.10 typical
     this.smsCostUsd = 0;       // code included in activation price
     this.maxPoolSize = Infinity;
-    this.countryCodes = {
-      US: 'usa', GB: 'england', CA: 'canada',
-      DE: 'germany', FR: 'france', AU: 'australia'
-    };
+    // Country mapping moved to utils/countries.js — supports all 153 5sim countries
   }
 
   get configured() {
@@ -38,9 +36,18 @@ class FiveSimProvider {
   }
 
   countryFor(cc) {
-    const c = this.countryCodes[(cc || '').toUpperCase()];
-    if (!c) throw new Error(`Country ${cc} not supported by 5sim mapping yet`);
+    const c = isoTo5sim(cc);
+    if (!c) throw new Error(`Country ${cc} not supported by 5sim`);
     return c;
+  }
+
+  // List all supported countries with display names
+  getSupportedCountries() {
+    return getSupportedIsoCodes().map(iso => ({
+      code: iso,
+      name: getCountryName(iso),
+      fiveSimName: isoTo5sim(iso),
+    }));
   }
 
   // 5sim product names match our service ids for the main platforms
