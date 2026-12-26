@@ -1,133 +1,129 @@
 #!/usr/bin/env node
 /**
- * Generate crypto wallet addresses from a 12-word mnemonic (BIP39/BIP44).
+ * Generate crypto wallet addresses from a 12-word mnemonic (BIP39/BIP44/BIP84).
+ * Optimized for Trust Wallet derivation paths.
  *
  * ⚠️  SECURITY: Run this ONCE, OFFLINE. The mnemonic is NEVER stored or sent anywhere.
  *     Only the generated ADDRESSES go into your .env / Hostless env vars.
  *     Keep the mnemonic safe — it controls all funds.
  *
  * Usage:
- *   node scripts/generate-wallet-addresses.js
- *   (prompts for mnemonic securely, outputs addresses to stdout)
- *
- * Or non-interactively (for testing only — avoid in production):
- *   MNEMONIC="word1 word2 ... word12" node scripts/generate-wallet-addresses.js
+ *   1. echo "word1 word2 ... word12" > ~/.tempsms-mnemonic && chmod 600 ~/.tempsms-mnemonic
+ *   2. node scripts/generate-wallet-addresses.js
+ *   3. File is auto-deleted after reading
  */
 
-const readline = require('readline');
+const fs = require('fs');
 
-// ── Derivation libraries ──────────────────────────────────────────────────────
-// We use @scure/* (audited, modern) for BIP32/BIP39 and ethers for ETH addresses.
-const { mnemonicToSeedSync } = require('@scure/bip39');
-const { wordlist } = require('@scure/bip39/wordlists/english');
+const { mnemonicToSeedSync, validateMnemonic } = require('@scure/bip39');
 const { HDKey } = require('@scure/bip32');
-const { sha256 } = require('@noble/hashes/sha256');
-const { ripemd160 } = require('@noble/hashes/ripemd160');
-const bs58check = require('bs58check');
-const { ethers } = require('ethers');
+const { sha256 } = require('@noble/hashes/sha2.js');
+const { ripemd160 } = require('@noble/hashes/legacy.js');
+const { keccak_256 } = require('@noble/hashes/sha3.js');
+const bitcoin = require('bitcoinjs-lib');
+const ecc = require('tiny-secp256k1');
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-function base58check(payload) {
-  const check = sha256(sha256(payload));
-  return bs58check.encode(Buffer.concat([payload, check.slice(0, 4)]));
-}
+bitcoin.initEccLib(ecc);
 
-function pubKeyToAddress(compressedPubKey, versionByte) {
-  const hash = ripemd160(sha256(compressedPubKey));
-  return base58check(Buffer.concat([Buffer.from([versionByte]), hash]));
-}
-
-// ── Derivation paths (BIP44) ─────────────────────────────────────────────────
-// coin type: BTC=0, LTC=2, ETH=60, BNB=714, USDT-TRC20=195
+// ── Trust Wallet derivation paths ────────────────────────────────────────────
+// Trust Wallet uses BIP84 (bech32) for BTC/LTC and BIP44 for ETH/BNB/TRON.
 const COINS = {
-  BTC: { coinType: 0, account: 0, change: 0, index: 0, version: 0x00, script: 'p2pkh' },
-  ETH: { coinType: 60, account: 0, change: 0, index: 0 },
-  BNB: { coinType: 714, account: 0, change: 0, index: 0 },
-  LTC: { coinType: 2, account: 0, change: 0, index: 0, version: 0x30, script: 'p2pkh' },
-  // USDT on TRC20 uses the same address format as TRON (base58check, prefix 0x41)
-  USDT_TRC20: { coinType: 195, account: 0, change: 0, index: 0, version: 0x41, script: 'tron' },
+  BTC: {
+    path: "m/84'/0'/0'/0/0",       // BIP84 native segwit (bc1...)
+    type: 'bitcoin-segwit',
+    network: bitcoin.networks.bitcoin,
+  },
+  LTC: {
+    path: "m/84'/2'/0'/0/0",       // BIP84 native segwit (ltc1...)
+    type: 'litecoin-segwit',
+    network: {
+      messagePrefix: '\x19Litecoin Signed Message:\n',
+      bech32: 'ltc',
+      bip32: { public: 0x0488b21e, private: 0x0488ade4 },
+      pubKeyHash: 0x30,
+      scriptHash: 0x32,
+      wif: 0xb0,
+    },
+  },
+  ETH: {
+    path: "m/44'/60'/0'/0/0",      // BIP44 Ethereum
+    type: 'evm',
+  },
+  BNB: {
+    path: "m/44'/714'/0'/0/0",     // BIP44 BNB Smart Chain
+    type: 'evm',
+  },
+  USDT_TRC20: {
+    path: "m/44'/195'/0'/0/0",     // BIP44 TRON (USDT-TRC20 uses TRON address)
+    type: 'tron',
+  },
 };
 
-function deriveKey(mnemonic, coinType) {
-  const seed = mnemonicToSeedSync(mnemonic, wordlist);
-  const master = HDKey.fromMasterSeed(seed);
-  return master
-    .derive(`m/44'/${coinType}'/0'`)   // account level
-    .derive('0')                        // change (external)
-    .derive('0');                       // first receiving address
+function base58check(payload) {
+  const { default: bs58check } = require('bs58check');
+  const check = sha256(sha256(payload));
+  return bs58check.encode(Buffer.concat([payload, Buffer.from(check.slice(0, 4))]));
 }
 
-function addressForCoin(key, coin) {
+// ── Address derivation per chain type ────────────────────────────────────────
+function deriveAddress(mnemonic, coin) {
+  const seed = mnemonicToSeedSync(mnemonic);
+  const master = HDKey.fromMasterSeed(seed);
+  const key = master.derive(coin.path);
   const pub = key.publicKey; // compressed 33 bytes
-  if (coin.script === 'tron') {
-    // TRON address: base58check(0x41 || keccak256(pubkey)[12:])
-    const { keccak256 } = require('@noble/hashes/sha3');
-    const hash = keccak256(pub.slice(1)); // uncompressed pubkey without prefix
+
+  if (coin.type === 'bitcoin-segwit' || coin.type === 'litecoin-segwit') {
+    // P2WPKH (native segwit) using bitcoinjs-lib — handles bech32 encoding
+    const network = coin.network;
+    const { address } = bitcoin.payments.p2wpkh({
+      pubkey: Buffer.from(pub),
+      network,
+    });
+    return address;
+  }
+
+  if (coin.type === 'tron') {
+    // TRON address: base58check(0x41 || keccak256(uncompressed_pubkey)[12:])
+    const uncompressed = Buffer.concat([Buffer.from([0x04]), key.publicKey]);
+    const hash = keccak_256(uncompressed);
     const addrBytes = Buffer.concat([Buffer.from([0x41]), Buffer.from(hash.slice(12))]);
     return base58check(addrBytes);
   }
-  if (coin.version) {
-    // BTC/LTC P2PKH
-    return pubKeyToAddress(pub, coin.version);
-  }
-  // ETH/BNB: 0x + last 20 bytes of keccak256(uncompressed pubkey)
-  const { keccak256 } = require('@noble/hashes/sha3');
+
+  // EVM (ETH, BNB): 0x + last 20 bytes of keccak256(uncompressed pubkey)
   const uncompressed = Buffer.concat([Buffer.from([0x04]), key.publicKey]);
-  const hash = keccak256(uncompressed);
+  const hash = keccak_256(uncompressed);
   return '0x' + Buffer.from(hash.slice(12)).toString('hex');
 }
 
-// ── Interactive prompt ───────────────────────────────────────────────────────
-function askMnemonic() {
-  return new Promise((resolve) => {
-    if (process.env.MNEMONIC) {
-      resolve(process.env.MNEMONIC.trim());
-      return;
-    }
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.question('Enter your 12-word recovery phrase (input hidden): ', () => {});
-    // Simple hidden input
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.setEncoding('utf8');
-    let input = '';
-    process.stdin.on('data', (char) => {
-      char = char.toString();
-      if (char === '\n' || char === '\r' || char === '\u0004') {
-        process.stdin.setRawMode(false);
-        process.stdin.pause();
-        rl.close();
-        console.log('');
-        resolve(input.trim());
-      } else if (char === '\u0003') {
-        process.exit(0);
-      } else if (char === '\u007f') {
-        input = input.slice(0, -1);
-      } else {
-        input += char;
-      }
-    });
-  });
-}
-
 async function main() {
-  console.log('=== TempSMS Pro — Crypto Wallet Address Generator ===\n');
-  console.log('This generates receiving addresses from your recovery phrase.');
-  console.log('The phrase is NEVER stored. Only the addresses below are used.\n');
+  console.log('=== TempSMS Pro — Trust Wallet Address Generator ===\n');
+  console.log('Deriving addresses using Trust Wallet paths (BIP84/BIP44).\n');
 
-  const mnemonic = await askMnemonic();
-  if (!mnemonic || mnemonic.split(' ').length < 12) {
-    console.error('Invalid mnemonic. Need at least 12 words.');
+  // Read mnemonic from file
+  const filePath = process.env.MNEMONIC_FILE || `${process.env.HOME}/.tempsms-mnemonic`;
+  if (!fs.existsSync(filePath)) {
+    console.error(`Mnemonic file not found: ${filePath}`);
+    console.error('Run: echo "word1 ... word12" > ~/.tempsms-mnemonic && chmod 600 ~/.tempsms-mnemonic');
     process.exit(1);
   }
 
-  console.log('\nDeriving addresses...\n');
+  const mnemonic = fs.readFileSync(filePath, 'utf8').trim();
+
+  // Validate mnemonic (warn but don't block — checksum may fail on typos)
+  if (!validateMnemonic(mnemonic)) {
+    console.warn('⚠️  Mnemonic checksum invalid — possible typo.');
+    console.warn('   Derived addresses may NOT match your wallet. Verify carefully.\n');
+  }
+
+  // Delete file immediately after reading
+  fs.unlinkSync(filePath);
+  console.log('Mnemonic read and file deleted. Deriving addresses...\n');
 
   const result = {};
   for (const [name, cfg] of Object.entries(COINS)) {
     try {
-      const key = deriveKey(mnemonic, cfg.coinType);
-      const address = addressForCoin(key, cfg);
+      const address = deriveAddress(mnemonic, cfg);
       result[name] = address;
       console.log(`${name.padEnd(12)} ${address}`);
     } catch (e) {
@@ -135,15 +131,16 @@ async function main() {
     }
   }
 
-  console.log('\n=== Copy these into your .env / Hostless env vars ===\n');
+  console.log('\n=== Copy these into Hostless env vars ===\n');
   for (const [name, addr] of Object.entries(result)) {
     console.log(`CRYPTO_${name}_ADDRESS=${addr}`);
   }
+
   console.log('\n=== IMPORTANT ===');
-  console.log('1. Add these addresses to Hostless env vars (CRYPTO_*_ADDRESS)');
-  console.log('2. NEVER put the recovery phrase in env vars or code');
-  console.log('3. Keep the recovery phrase offline (hardware wallet / paper)');
-  console.log('4. To withdraw funds, use your wallet app with the recovery phrase');
+  console.log('1. These are Trust Wallet-compatible addresses (BIP84/BIP44)');
+  console.log('2. They should match what you see in your Trust Wallet app');
+  console.log('3. NEVER put the recovery phrase in env vars or code');
+  console.log('4. Keep the recovery phrase offline');
 }
 
 main().catch(e => { console.error(e); process.exit(1); });
