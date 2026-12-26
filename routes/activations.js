@@ -21,7 +21,8 @@ const smsGateway = new SMSGateway();
 // Request new activation (requires authentication)
 router.post('/', authenticateToken, [
   body('serviceId').notEmpty().withMessage('Service ID is required'),
-  body('countryId').isLength({ min: 2, max: 2 }).withMessage('Country ID must be 2 characters')
+  body('countryId').isLength({ min: 2, max: 2 }).withMessage('Country ID must be 2 characters'),
+  body('channel').optional().isIn(['sms', 'call']).withMessage('Channel must be sms or call')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -29,7 +30,7 @@ router.post('/', authenticateToken, [
       return res.status(400).json({ error: errors.array()[0].msg });
     }
 
-    const { serviceId, countryId } = req.body;
+    const { serviceId, countryId, channel = 'sms' } = req.body;
     const userId = req.userId;
     const io = req.io;
     const logger = req.logger;
@@ -119,7 +120,7 @@ router.post('/', authenticateToken, [
         const excludedDocs = await PhoneNumber.find({ _id: { $in: excludedIds } }).lean();
         const excludedNumbers = excludedDocs.map(p => p.number);
 
-        const purchase = await provider.acquireNumber(countryId, excludedNumbers, serviceId);
+        const purchase = await provider.acquireNumber(countryId, excludedNumbers, serviceId, { channel });
         const cc = countryId.toUpperCase();
 
         let phoneDoc = await PhoneNumber.findOne({ number: purchase.number });
@@ -150,6 +151,7 @@ router.post('/', authenticateToken, [
           expires_at,
           provider: purchase.provider,
           provider_order_id: purchase.providerOrderId,
+          channel,
           price: service.price
         });
 
@@ -158,7 +160,7 @@ router.post('/', authenticateToken, [
           user_id: userId,
           type: 'purchase',
           amount: -service.price,
-          description: `Purchased ${service.name} number (${purchase.provider})`,
+          description: `Purchased ${service.name} number (${purchase.provider}${channel === 'call' ? ', voice call' : ''})`,
           status: 'completed'
         });
 
@@ -262,6 +264,7 @@ router.get('/:activationId', authenticateToken, async (req, res) => {
       code: activation.code,
       number: activation.number,
       service: activation.service_name,
+      channel: activation.channel || 'sms',
       created_at: activation.created_at,
       expires_at: activation.expires_at
     });

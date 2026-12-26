@@ -7,6 +7,7 @@ class TempNumberApp {
         this.services = [];
         this.selectedService = null;
         this.selectedCountry = null;
+        this.channel = 'sms';
         this.init();
     }
 
@@ -181,6 +182,16 @@ class TempNumberApp {
         `).join('');
     }
 
+    setChannel(channel) {
+        this.channel = channel === 'call' ? 'call' : 'sms';
+        document.querySelectorAll('.channel-btn').forEach(btn => {
+            const active = btn.dataset.channel === this.channel;
+            btn.style.border = `1px solid ${active ? 'var(--primary)' : 'var(--gray-600,#475569)'}`;
+            btn.style.background = active ? 'rgba(99,102,241,.15)' : 'transparent';
+            btn.style.color = active ? 'var(--primary-light)' : 'var(--gray-300,#cbd5e1)';
+        });
+    }
+
     setupEventListeners() {
         document.querySelectorAll('.service-card').forEach(card => {
             card.addEventListener('click', () => {
@@ -197,15 +208,8 @@ class TempNumberApp {
             console.log('Connected to WebSocket server');
         });
 
-        this.socket.on('activation-sms', (data) => {
-            if (this.currentActivation && this.currentActivation.id === data.id) {
-                this.addSmsMessage(data);
-                document.querySelector('.activation-status').textContent = 'SMS Received';
-                document.querySelector('.activation-status').className = 'activation-status received';
-                this.showToast('SMS received!', 'success');
-            }
-            this.resumeSession();
-        });
+        this.socket.on('activation-sms', (data) => this.onActivationMessage(data));
+        this.socket.on('activation-call', (data) => this.onActivationMessage(data));
 
         this.socket.on('activation-expired', (data) => {
             if (this.currentActivation && this.currentActivation.id === data.id) {
@@ -221,6 +225,17 @@ class TempNumberApp {
         this.socket.on('disconnect', () => {
             console.log('Disconnected from WebSocket server');
         });
+    }
+
+    onActivationMessage(data) {
+        if (this.currentActivation && this.currentActivation.id === data.id) {
+            this.addSmsMessage(data);
+            const isCall = data.channel === 'call';
+            document.querySelector('.activation-status').textContent = isCall ? 'Call Received' : 'SMS Received';
+            document.querySelector('.activation-status').className = 'activation-status received';
+            this.showToast(isCall ? 'Verification call received!' : 'SMS received!', 'success');
+        }
+        this.resumeSession();
     }
 
     async refreshAccessToken() {
@@ -367,7 +382,8 @@ class TempNumberApp {
                 },
                 body: JSON.stringify({
                     serviceId: this.selectedService,
-                    countryId: countryCode
+                    countryId: countryCode,
+                    channel: this.channel
                 })
             });
 

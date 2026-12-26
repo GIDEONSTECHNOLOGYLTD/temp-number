@@ -69,20 +69,27 @@ async function pollFiveSimOrders(io, logger) {
         activation.message = order.text || `Your code: ${order.code}`;
         await activation.save();
 
-        io?.to(`activation-${activation._id}`).emit('activation-sms', {
+        const isCall = activation.channel === 'call';
+        const eventName = isCall ? 'activation-call' : 'activation-sms';
+        const displayMessage = isCall
+          ? `📞 Voice call received — your code: ${order.code}`
+          : activation.message;
+
+        io?.to(`activation-${activation._id}`).emit(eventName, {
           id: activation._id,
-          from: order.sender || activation.service_id,
-          message: activation.message,
+          from: isCall ? 'Voice Call' : (order.sender || activation.service_id),
+          message: displayMessage,
           code: order.code,
+          channel: activation.channel || 'sms',
           timestamp: new Date().toISOString()
         });
 
         // Public dashboard feed — same shape as the Twilio/Vonage webhook emits
         const phone = await PhoneNumber.findById(activation.phone_number_id).lean();
         io?.emit('public-sms', {
-          from: order.sender || activation.service_id,
+          from: isCall ? 'Voice Call' : (order.sender || activation.service_id),
           to: phone?.number,
-          message: activation.message,
+          message: displayMessage,
           service: activation.service_id,
           country_code: phone?.country_code,
           timestamp: new Date().toISOString()

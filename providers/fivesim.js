@@ -3,6 +3,9 @@ const axios = require('axios');
 // 5sim.net provider — non-VoIP (SIM-backed) numbers, accepted by WhatsApp/Telegram/Google.
 // Unlike Twilio there is no owned number pool and no webhooks:
 // each activation = one order, and order status is polled (see services/lifecycle.js).
+//
+// Uses the current /v1/user API (Bearer auth). The legacy /guest endpoints are
+// deprecated and don't support the `voice` buy option used for call verification.
 class FiveSimProvider {
   constructor() {
     this.apiKey = process.env.FIVESIM_API_KEY;
@@ -36,40 +39,76 @@ class FiveSimProvider {
     return (serviceId || '').toLowerCase();
   }
 
-  async acquireNumber(countryId, excludedNumbers = [], serviceId = 'whatsapp') {
+  // opts.channel: 'sms' (default) or 'call' — voice=1 requests a number that can
+  // receive a verification call from 5sim's robot (voice-bot reads the code).
+  async acquireNumber(countryId, excludedNumbers = [], serviceId = 'whatsapp', opts = {}) {
     const country = this.countryFor(countryId);
     const product = this.productFor(serviceId);
+    const params = {};
+    if (opts.channel === 'call') params.voice = '1';
+    if (opts.maxPrice) params.maxPrice = opts.maxPrice;
+
     const { data } = await axios.get(
-      `${this.baseUrl}/guest/buy/activation/${country}/any/${product}`,
-      { headers: this.headers }
+      `${this.baseUrl}/user/buy/activation/${country}/any/${product}`,
+      { headers: this.headers, params }
     );
-    if (!data || !data.phone) throw new Error('5sim returned no number');
+    // Buy returns an Order object; be tolerant of wrapped responses
+    const order = data?.order || data;
+    if (!order || !order.phone) throw new Error('5sim returned no number');
     return {
-      number: `+${data.phone}`,
+      number: order.phone.startsWith('+') ? order.phone : `+${order.phone}`,
       provider: this.name,
-      providerOrderId: String(data.id),
-      costUsd: data.price
+      providerOrderId: String(order.id),
+      costUsd: order.price
     };
   }
 
-  // Poll order status — returns { status, code, text } (5sim status: PENDING/RECEIVED/FINISHED/CANCELED)
+  // Poll order status — returns { status, code, text, sender, call }.
+  // 5sim status: PENDING / RECEIVED / FINISHED / CANCELED / TIMEOUT / BANNED.
+  // For voice orders the robot call result is surfaced through the same sms
+  // array (sender = calling number for dropped-call style verifications).
   async checkOrder(orderId) {
-    const { data } = await axios.get(`${this.baseUrl}/guest/check/${orderId}`, { headers: this.headers });
-    const sms = Array.isArray(data.sms) && data.sms.length ? data.sms[0] : null;
+    const { data } = await axios.get(`${this.baseUrl}/user/check/${orderId}`, { headers: this.headers });
+    const smsList = Array.isArray(data.sms) ? data.sms : (data.sms ? [data.sms] : []);
+    const sms = smsList[0] || null;
+
+    // Defensive: some voice/dropped-call orders expose the caller number in
+    // dedicated fields rather than the sms array.
+    const callFrom = data.call?.from || data.call?.phone || data.caller || null;
+    let code = sms?.code || null;
+    let text = sms?.text || null;
+    let sender = sms?.sender || null;
+
+    if (!code && callFrom) {
+      // Dropped-call verification: the code is the last digits of the caller's number
+      const digits = String(callFrom).replace(/\D/g, '');
+      if (digits.length >= 4) {
+        code = digits.slice(-4);
+        text = text || `Call received from ${callFrom} — last digits: ${code}`;
+        sender = sender || callFrom;
+      }
+    }
+
     return {
       status: data.status,
-      code: sms?.code || null,
-      text: sms?.text || null,
-      sender: sms?.sender || null
+      code,
+      text,
+      sender,
+      phone: data.phone || null,
+      raw: data
     };
   }
 
   async cancelOrder(orderId) {
-    await axios.get(`${this.baseUrl}/guest/cancel/${orderId}`, { headers: this.headers });
+    await axios.get(`${this.baseUrl}/user/cancel/${orderId}`, { headers: this.headers });
   }
 
   async finishOrder(orderId) {
-    await axios.get(`${this.baseUrl}/guest/finish/${orderId}`, { headers: this.headers });
+    await axios.get(`${this.baseUrl}/user/finish/${orderId}`, { headers: this.headers });
+  }
+
+  async banOrder(orderId) {
+    await axios.get(`${this.baseUrl}/user/ban/${orderId}`, { headers: this.headers }).catch(() => {});
   }
 
   async getBalance() {
