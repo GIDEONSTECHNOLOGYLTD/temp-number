@@ -176,7 +176,7 @@ class TempNumberApp {
                      onerror="this.style.display='none'">
                 <div class="country-info">
                     <div class="country-name">${country.name}</div>
-                    <div class="country-price"><span>${country.availableNumbers || 0}</span> numbers available</div>
+                    <div class="country-price"><span>On-demand</span> numbers</div>
                 </div>
             </div>
         `).join('');

@@ -862,7 +862,7 @@
                     </div>
 
                     <form id="paymentForm" onsubmit="processPayment(event)">
-                        <div id="cardForm">
+                        <div id="cardForm" style="display: none;">
                             <div class="form-group">
                                 <label class="form-label">Card Number</label>
                                 <input type="text" id="cardNumber" class="form-input" placeholder="1234 5678 9012 3456" maxlength="19">
@@ -890,7 +890,7 @@
                             <p style="color: var(--gray-400); margin-bottom: 24px;">You will be redirected to our secure payment partner (Paystack) to complete your payment.</p>
                         </div>
 
-                        <div id="cryptoForm" style="display: none;">
+                        <div id="cryptoForm" style="display: block;">
                             <div class="crypto-options" style="grid-template-columns: repeat(3, 1fr);">
                                 <div class="crypto-option bitcoin active" onclick="selectCrypto('bitcoin')">
                                     <i class="fab fa-bitcoin"></i>
