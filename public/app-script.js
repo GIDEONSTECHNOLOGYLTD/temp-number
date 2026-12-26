@@ -346,13 +346,22 @@ class TempNumberApp {
 
         this.selectedCountry = countryCode;
 
-        // Get service price if available
-        let price = '$0.50'; // Default price
-        if (this.selectedService && this.services.length > 0) {
-            const service = this.services.find(s => s.id === this.selectedService);
-            if (service) {
-                price = `$${service.price.toFixed(2)}`;
+        // Get dynamic price from API (5sim real cost + margin)
+        let price = '$0.50'; // Default fallback
+        if (this.selectedService && this.selectedService !== 'voice') {
+            try {
+                const res = await fetch(`/api/services/${this.selectedService}/countries/${countryCode}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    price = `$${data.price.toFixed(2)}`;
+                }
+            } catch (e) {
+                // Fallback to static price
+                const service = this.services.find(s => s.id === this.selectedService);
+                if (service) price = `$${service.price.toFixed(2)}`;
             }
+        } else if (this.selectedService === 'voice') {
+            price = '$1.50'; // Voice call pricing
         }
         
         const numberList = document.getElementById('numberList');

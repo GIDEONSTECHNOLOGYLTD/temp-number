@@ -5,6 +5,7 @@ const Database = require('../database');
 const SMSGateway = require('../sms-gateway');
 const { authenticateToken } = require('./auth');
 const { getBestProvider } = require('../providers');
+const { getSellPrice } = require('../services/pricing');
 const User = require('../models/User');
 const Activation = require('../models/Activation');
 const PhoneNumber = require('../models/PhoneNumber');
@@ -37,11 +38,20 @@ router.post('/', authenticateToken, [
 
     logger.info(`New activation request: ${serviceId} for ${countryId} by user ${userId}`);
 
-    // Get service price
+    // Get service price — dynamic from 5sim, fallback to static
     const services = await db.getServices();
     const service = services.find(s => s.id === serviceId);
     if (!service) {
       return res.status(404).json({ error: 'Service not found' });
+    }
+
+    // Get dynamic price for this country/service
+    const pricing = await getSellPrice(countryId.toUpperCase(), serviceId);
+    const price = pricing ? pricing.sellPrice : service.price;
+    const cost = pricing ? pricing.cost : 0;
+
+    if (!pricing) {
+      return res.status(404).json({ error: 'Service not available in this country' });
     }
 
     const provider = await getBestProvider(false);
@@ -73,8 +83,8 @@ router.post('/', authenticateToken, [
 
     // Atomically deduct balance only if sufficient funds (prevents double-spend race)
     const user = await User.findOneAndUpdate(
-      { _id: userId, balance: { $gte: service.price } },
-      { $inc: { balance: -service.price } },
+      { _id: userId, balance: { $gte: price } },
+      { $inc: { balance: -price } },
       { new: true }
     );
     if (!user) {
@@ -82,19 +92,19 @@ router.post('/', authenticateToken, [
       if (!existing) return res.status(404).json({ error: 'User not found' });
       return res.status(402).json({
         error: 'Insufficient balance',
-        required: service.price,
+        required: price,
         current: existing.balance
       });
     }
     const newBalance = user.balance;
 
     const refundUser = async (reason) => {
-      await User.updateOne({ _id: userId }, { $inc: { balance: service.price } });
+      await User.updateOne({ _id: userId }, { $inc: { balance: price } });
       await db.addTransaction({
         id: uuidv4(),
         user_id: userId,
         type: 'refund',
-        amount: service.price,
+        amount: price,
         description: `Refund: ${reason}`,
         status: 'completed'
       });
@@ -152,14 +162,14 @@ router.post('/', authenticateToken, [
           provider: purchase.provider,
           provider_order_id: purchase.providerOrderId,
           channel,
-          price: service.price
+          price: price
         });
 
         await db.addTransaction({
           id: uuidv4(),
           user_id: userId,
           type: 'purchase',
-          amount: -service.price,
+          amount: -price,
           description: `Purchased ${service.name} number (${purchase.provider}${channel === 'call' ? ', voice call' : ''})`,
           status: 'completed'
         });
@@ -171,7 +181,9 @@ router.post('/', authenticateToken, [
           number: purchase.number,
           status: 'smsRequested',
           expires_at,
-          remaining_balance: newBalance
+          remaining_balance: newBalance,
+          price: price,
+          cost: cost
         });
       } catch (err) {
         logger.error('Provider purchase failed:', err.response?.data || err.message);
@@ -192,7 +204,7 @@ router.post('/', authenticateToken, [
       id: uuidv4(),
       user_id: userId,
       type: 'purchase',
-      amount: -service.price,
+      amount: -price,
       description: `Purchased ${service.name} number`,
       status: 'completed'
     });
@@ -206,7 +218,7 @@ router.post('/', authenticateToken, [
       service_id: serviceId,
       expires_at,
       provider: 'simulation',
-      price: service.price
+      price: price
     });
 
     logger.info(`Activation created (simulation): ${id} with number ${selectedNumber.number} for user ${userId}`);
@@ -223,7 +235,8 @@ router.post('/', authenticateToken, [
       number: selectedNumber.number,
       status: 'smsRequested',
       expires_at,
-      remaining_balance: newBalance
+      remaining_balance: newBalance,
+      price: price
     });
 
   } catch (error) {

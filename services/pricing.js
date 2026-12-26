@@ -1,0 +1,74 @@
+// Dynamic pricing service — fetches real 5sim costs and adds margin.
+// Ensures we never sell below cost. Margin = max(30%, $0.15) to stay competitive.
+
+const axios = require('axios');
+const { isoTo5sim } = require('../utils/countries');
+
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+const priceCache = new Map(); // key: `${country}/${service}` → { price, qty, ts }
+
+const MARGIN_PERCENT = 0.35; // 35% markup
+const MIN_MARGIN = 0.15;     // minimum $0.15 profit per activation
+
+function marginFor(cost) {
+  return Math.max(cost * MARGIN_PERCENT, MIN_MARGIN);
+}
+
+async function getFiveSimPrice(countryIso, serviceId) {
+  const fiveSimCountry = isoTo5sim(countryIso);
+  if (!fiveSimCountry) return null;
+
+  const cacheKey = `${fiveSimCountry}/${serviceId}`;
+  const cached = priceCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < CACHE_TTL) return cached;
+
+  try {
+    const { data } = await axios.get(
+      `https://5sim.net/v1/guest/products/${fiveSimCountry}/any`,
+      { timeout: 10000 }
+    );
+    const product = data[serviceId];
+    if (!product || !product.Price) {
+      priceCache.set(cacheKey, { price: null, qty: 0, ts: Date.now() });
+      return { price: null, qty: 0 };
+    }
+    const entry = { price: product.Price, qty: product.Qty || 0, ts: Date.now() };
+    priceCache.set(cacheKey, entry);
+    return entry;
+  } catch (e) {
+    return { price: null, qty: 0 };
+  }
+}
+
+// Get our sell price for a service in a country
+async function getSellPrice(countryIso, serviceId) {
+  const cost = await getFiveSimPrice(countryIso, serviceId);
+  if (!cost.price) return null;
+
+  const margin = marginFor(cost.price);
+  const sellPrice = parseFloat((cost.price + margin).toFixed(2));
+
+  return {
+    cost: cost.price,
+    sellPrice,
+    margin,
+    qty: cost.qty,
+    profitable: sellPrice > cost.price,
+  };
+}
+
+// Get prices for all services in a country
+async function getCountryPrices(countryIso) {
+  const services = ['whatsapp', 'telegram', 'google', 'facebook', 'instagram',
+    'twitter', 'discord', 'tiktok', 'snapchat', 'linkedin', 'uber',
+    'airbnb', 'amazon', 'microsoft', 'apple'];
+
+  const prices = {};
+  await Promise.all(services.map(async (svc) => {
+    const p = await getSellPrice(countryIso, svc);
+    if (p) prices[svc] = p;
+  }));
+  return prices;
+}
+
+module.exports = { getSellPrice, getCountryPrices, getFiveSimPrice };

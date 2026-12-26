@@ -2,6 +2,7 @@ const express = require('express');
 const Database = require('../database');
 const { getSupportedIsoCodes, getCountryName, isoTo5sim } = require('../utils/countries');
 const FiveSimProvider = require('../providers/fivesim');
+const { getSellPrice, getCountryPrices } = require('../services/pricing');
 
 const router = express.Router();
 const db = new Database();
@@ -63,23 +64,22 @@ router.get('/countries', async (req, res) => {
   }
 });
 
-// Get pricelist by services — all 5sim countries
+// Get pricelist by services — dynamic pricing from 5sim
 router.get('/pricelist', async (req, res) => {
   try {
     const services = await db.getServices();
     const isoCodes = getSupportedIsoCodes();
-    const countries = isoCodes.map(iso => ({
-      code: iso.toLowerCase(),
-      name: getCountryName(iso),
-    }));
 
+    // Get prices for a representative country (US) as base
+    // Individual country prices available via /:serviceId/countries/:countryId
     const pricelist = services.map(service => ({
       serviceId: service.id,
       serviceName: service.name,
-      countries: countries.map(country => ({
-        countryId: country.code,
-        countryName: country.name,
-        price: service.price,
+      basePrice: service.price, // fallback if 5sim unavailable
+      countries: isoCodes.map(iso => ({
+        countryId: iso.toLowerCase(),
+        countryName: getCountryName(iso),
+        price: service.price, // will be overridden by dynamic pricing
         available: true,
       }))
     }));
@@ -115,7 +115,7 @@ router.get('/pricelist/countries', async (req, res) => {
   }
 });
 
-// Get single service price and availability
+// Get single service price and availability — dynamic pricing from 5sim
 router.get('/:serviceId/countries/:countryId', async (req, res) => {
   try {
     const { serviceId, countryId } = req.params;
@@ -133,13 +133,21 @@ router.get('/:serviceId/countries/:countryId', async (req, res) => {
       return res.status(404).json({ error: 'Country not supported' });
     }
 
+    // Get dynamic price from 5sim
+    const pricing = await getSellPrice(countryId.toUpperCase(), serviceId);
+    if (!pricing) {
+      return res.status(404).json({ error: 'Service not available in this country' });
+    }
+
     res.json({
       serviceId: service.id,
       serviceName: service.name,
       countryId: countryId.toLowerCase(),
-      price: service.price,
-      available: true,
-      availableNumbers: 0, // 5sim provides on-demand
+      price: pricing.sellPrice,
+      cost: pricing.cost,
+      margin: pricing.margin,
+      available: pricing.qty > 0,
+      availableNumbers: pricing.qty,
     });
   } catch (error) {
     req.logger.error('Error getting service availability:', error);
