@@ -421,10 +421,14 @@ class TempNumberApp {
 
             if (!response.ok) {
                 if (response.status === 402) {
-                    this.showToast(`Insufficient balance. Need $${data.required}, have $${data.current}`, 'error');
+                    this.showToast('Insufficient balance. Redirecting to add funds...', 'error');
                     setTimeout(() => {
                         window.location.href = '/app/funds';
-                    }, 2000);
+                    }, 1500);
+                    return;
+                }
+                if (response.status === 503) {
+                    this.showToast('Service temporarily unavailable. Please try again later.', 'warning');
                     return;
                 }
                 throw new Error(data.error || 'Failed to activate number');

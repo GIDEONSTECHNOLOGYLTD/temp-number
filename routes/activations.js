@@ -59,10 +59,20 @@ router.post('/', authenticateToken, [
     // in production where real money is involved.
     const allowSimulation = process.env.NODE_ENV !== 'production';
 
+    // Check user balance first — if they can't afford it, tell them to deposit
+    const userCheck = await User.findById(userId);
+    if (!userCheck || userCheck.balance < price) {
+      return res.status(402).json({
+        error: 'Insufficient balance. Please add funds to continue.',
+        required: price,
+        current: userCheck?.balance || 0
+      });
+    }
+
     if (!provider && !allowSimulation) {
-      // No balance has been deducted yet — nothing to refund.
-      return res.status(502).json({
-        error: '5SIM is not funded. We stopped using Twilio for activations because those numbers are often rejected by WhatsApp/Telegram. Top up 5SIM to resume real activations.'
+      // Provider unavailable — generic error, don't expose internal details
+      return res.status(503).json({
+        error: 'Service temporarily unavailable. Please try again in a few minutes or contact support.'
       });
     }
 
