@@ -1,0 +1,5 @@
+.env.vps
+.env.production
+.env
+*.pem
+*.key
