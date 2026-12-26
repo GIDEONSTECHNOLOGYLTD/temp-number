@@ -2,6 +2,7 @@ const { v4: uuidv4 } = require('uuid');
 const Activation = require('../models/Activation');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
+const PhoneNumber = require('../models/PhoneNumber');
 
 // Refund a single activation if it never received an SMS
 async function refundActivation(activation, io, logger) {
@@ -73,6 +74,17 @@ async function pollFiveSimOrders(io, logger) {
           from: order.sender || activation.service_id,
           message: activation.message,
           code: order.code,
+          timestamp: new Date().toISOString()
+        });
+
+        // Public dashboard feed — same shape as the Twilio/Vonage webhook emits
+        const phone = await PhoneNumber.findById(activation.phone_number_id).lean();
+        io?.emit('public-sms', {
+          from: order.sender || activation.service_id,
+          to: phone?.number,
+          message: activation.message,
+          service: activation.service_id,
+          country_code: phone?.country_code,
           timestamp: new Date().toISOString()
         });
 

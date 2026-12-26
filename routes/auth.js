@@ -71,7 +71,7 @@ router.post('/register', [
       user: { id: userId, email, name, balance: 0, isVerified: false }
     });
   } catch (error) {
-    console.error('Registration error:', error);
+    req.logger.error('Registration error:', error);
     res.status(500).json({ error: 'Registration failed' });
   }
 });
@@ -102,7 +102,7 @@ router.post('/login', [
       user: { id: user._id, email: user.email, name: user.name, balance: user.balance, isAdmin: user.isAdmin, isVerified: user.isVerified }
     });
   } catch (error) {
-    console.error('Login error:', error);
+    req.logger.error('Login error:', error);
     res.status(500).json({ error: 'Login failed' });
   }
 });
@@ -152,7 +152,7 @@ router.post('/telegram', async (req, res) => {
     const refreshToken = await issueRefreshToken(user._id);
     res.json({ accessToken, refreshToken, user: { id: user._id, name: user.name, balance: user.balance, isAdmin: user.isAdmin } });
   } catch (error) {
-    console.error('Telegram login error:', error);
+    req.logger.error('Telegram login error:', error);
     res.status(500).json({ error: 'Telegram login failed' });
   }
 });
@@ -174,7 +174,7 @@ router.post('/refresh', async (req, res) => {
     const accessToken = signAccessToken(user);
     res.json({ accessToken });
   } catch (error) {
-    console.error('Refresh error:', error);
+    req.logger.error('Refresh error:', error);
     res.status(500).json({ error: 'Token refresh failed' });
   }
 });

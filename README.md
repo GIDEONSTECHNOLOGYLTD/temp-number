@@ -4,7 +4,7 @@
 ![Node](https://img.shields.io/badge/node-%3E%3D16.0.0-brightgreen.svg)
 ![Status](https://img.shields.io/badge/status-production--ready-success.svg)
 
-A **modern, full-stack temporary phone number service** with real-time SMS reception, user authentication, payment integration, and a premium dark-themed UI. Built with Node.js, Express, Socket.IO, and SQLite.
+A **modern, full-stack temporary phone number service** with real-time SMS reception, user authentication, payment integration, and a premium dark-themed UI. Built with Node.js, Express, Socket.IO, and MongoDB.
 
 ## ✨ Features
 
@@ -14,7 +14,7 @@ A **modern, full-stack temporary phone number service** with real-time SMS recep
 - **Real-time SMS**: WebSocket-powered instant delivery (3-15 second response)
 - **Smart Code Extraction**: Automatic verification code parsing
 - **User Authentication**: JWT-based auth with bcrypt password hashing
-- **Payment System**: Multi-method payment integration (Card, PayPal, Crypto)
+- **Payment System**: Card payments via Paystack + crypto deposits (NOWPayments or manual wallet)
 - **Balance Management**: User wallets with transaction history
 
 ### 🎨 Premium UI/UX
@@ -33,8 +33,8 @@ A **modern, full-stack temporary phone number service** with real-time SMS recep
 
 ### 🏗️ Production Architecture
 - **WebSocket**: Real-time bidirectional communication
-- **Database**: SQLite (dev) / PostgreSQL (prod) with proper schemas
-- **Caching**: Redis integration for session management
+- **Database**: MongoDB (Mongoose) — works with Atlas or self-hosted
+- **Real-time**: Socket.IO with HTTP polling fallback if the socket drops
 - **Load Balancing**: Nginx reverse proxy with SSL termination
 - **Containerization**: Docker + Docker Compose for easy deployment
 
@@ -43,7 +43,7 @@ A **modern, full-stack temporary phone number service** with real-time SMS recep
 **Backend:**
 - Node.js & Express.js
 - Socket.IO (WebSocket)
-- SQLite (development) / PostgreSQL (production)
+- MongoDB (Atlas or self-hosted)
 - JWT Authentication
 - Bcrypt password hashing
 - Winston logging
@@ -165,18 +165,20 @@ temp-number-service/
 │   ├── app.html           # Main dashboard
 │   ├── create-account.html # Auth page
 │   ├── funds.html         # Payment page
-│   ├── app-script.js      # Main app logic
-│   ├── auth-script.js     # Authentication logic
-│   └── funds-script.js    # Payment logic
-├── routes/                # API routes
-│   ├── auth.js           # Authentication endpoints
-│   ├── user.js           # User management
-│   ├── activations.js    # Number activations
-│   ├── services.js       # Service listings
-│   └── webhooks.js       # SMS webhooks
-├── database.js           # Database layer
+│   ├── app-script.js      # Main app logic (socket + polling fallback)
+│   └── auth-script.js     # Authentication logic
+├── routes/                # API routes (auth, user, activations, services, payments, webhooks, admin, legacy API)
+├── models/                # Mongoose schemas (User, Activation, Transaction, ...)
+├── providers/             # SMS number providers (5sim primary, Twilio fallback)
+├── services/              # Lifecycle sweeper (refunds, 5sim polling) + Telegram bot
+├── config/                # Mongo connection, email, env validation
+├── utils/                 # Shared helpers (deposit bonus pricing)
+├── scripts/               # Ops scripts (make-admin)
+├── tests/                 # Jest unit tests
+├── database.js           # Database facade over Mongoose models
 ├── sms-gateway.js        # SMS simulation/integration
-├── server.js             # Express server
+├── hostless.yaml         # Hostless Cloud infra-as-code
+├── server.js             # Express + Socket.IO server
 ├── package.json          # Dependencies
 ├── .env.example          # Environment template
 ├── .gitignore           # Git ignore rules
@@ -200,37 +202,37 @@ temp-number-service/
 ### Scalability
 - **Horizontal Scaling**: Load balancer ready
 - **Database Pooling**: Connection management
-- **Caching Layer**: Redis for session and rate limit storage
+- **Caching Layer**: Ready for Redis if needed (not currently used)
 - **CDN Ready**: Static asset optimization
 
 ## 🔧 Configuration
 
 ### Environment Variables
+See `.env.example` for the full list. Required in production:
+
 ```bash
-# Core
 NODE_ENV=production
-PORT=3000
+JWT_SECRET=<random 32+ chars>          # validated at boot — placeholders rejected
+MONGODB_URI=mongodb+srv://...          # Atlas or self-hosted
+APP_URL=https://your-domain.com        # payment callbacks, emails, Telegram links
+ADMIN_EMAIL=you@example.com            # auto-promoted to admin on boot
 
-# Database
-DB_HOST=localhost
-DB_NAME=tempsms_prod
-DB_USER=postgres
-DB_PASSWORD=your_password
-
-# SMS Providers
-TWILIO_ACCOUNT_SID=your_sid
-TWILIO_AUTH_TOKEN=your_token
-VONAGE_API_KEY=your_key
-
-# Security
-JWT_SECRET=your_jwt_secret
+# Integrations (optional but recommended)
+FIVESIM_API_KEY=...                    # real SMS numbers (~$0.02/activation)
+PAYSTACK_SECRET_KEY=sk_live_...        # card deposits
+TELEGRAM_BOT_TOKEN=...                 # bot + Mini App
+EMAIL_USER=... / EMAIL_PASS=...        # verification & reset emails
 ```
 
 ### Docker Deployment
 ```bash
-docker-compose up -d
-# Includes: App + PostgreSQL + Redis + Nginx
+docker-compose up -d   # app only — point MONGODB_URI at Atlas or your Mongo
 ```
+
+### Hostless Cloud (recommended)
+`hostless.yaml` is committed — connect the GitHub repo in the Hostless
+dashboard and every push auto-deploys. Pinned to 1 replica (sweeper, Telegram
+bot polling and Socket.IO rooms require a single process).
 
 ## 📊 Service Comparison
 
@@ -261,21 +263,25 @@ docker-compose up -d
 For detailed deployment instructions, see [DEPLOYMENT.md](./DEPLOYMENT.md)
 
 **Quick Deploy Options:**
+- **Hostless Cloud**: connect repo → auto-deploys on every push (`hostless.yaml`)
 - **Development**: `npm start` (runs on http://localhost:3000)
-- **Production VPS**: PM2 + Nginx + SSL (see DEPLOYMENT.md)
-- **Heroku**: One-click deploy with environment variables
-- **Vercel/Netlify**: Serverless deployment ready
+- **Production VPS**: PM2 + Nginx + SSL (see DEPLOYMENT.md / VPS-DEPLOY.md)
+- **Docker**: `docker-compose up -d` with `MONGODB_URI` pointing at Atlas
 
 ## 🧪 Testing
+
+```bash
+npm test        # Jest unit tests (providers, pricing, env validation)
+```
 
 **Test the full workflow:**
 1. Create account at `/app/create-account`
 2. Login with your credentials
-3. Add funds (demo mode in development)
+3. Add funds via Paystack or crypto deposit
 4. Select service (WhatsApp recommended)
 5. Choose country (US has most numbers)
 6. Click "Get Number"
-7. Watch real-time SMS delivery (3-15 seconds)
+7. Watch real-time SMS delivery (socket + 4s polling fallback)
 8. Copy verification code automatically
 
 ## 🤝 Contributing

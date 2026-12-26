@@ -56,7 +56,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <span class="phone-number">${number.number}</span>
                     <span class="country-name">${number.country_name}</span>
                 </div>
-                <span class="sms-count">0</span>
+                <span class="sms-count">${number.sms_count || 0}</span>
             `;
             phoneNumbersList.appendChild(li);
         });

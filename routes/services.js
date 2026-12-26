@@ -26,7 +26,7 @@ router.get('/stats', async (req, res) => {
     }
     res.json(stats);
   } catch (error) {
-    console.error('Error getting stats:', error);
+    req.logger.error('Error getting stats:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -37,7 +37,7 @@ router.get('/', async (req, res) => {
     const services = await db.getServices();
     res.json(services);
   } catch (error) {
-    console.error('Error getting services:', error);
+    req.logger.error('Error getting services:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -66,7 +66,7 @@ router.get('/countries', async (req, res) => {
 
     res.json(countries);
   } catch (error) {
-    console.error('Error getting countries:', error);
+    req.logger.error('Error getting countries:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -96,7 +96,7 @@ router.get('/pricelist', async (req, res) => {
 
     res.json(pricelist);
   } catch (error) {
-    console.error('Error getting pricelist:', error);
+    req.logger.error('Error getting pricelist:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -126,7 +126,7 @@ router.get('/pricelist/countries', async (req, res) => {
 
     res.json(pricelist);
   } catch (error) {
-    console.error('Error getting country pricelist:', error);
+    req.logger.error('Error getting country pricelist:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -154,7 +154,7 @@ router.get('/:serviceId/countries/:countryId', async (req, res) => {
       availableNumbers: phoneNumbers.length
     });
   } catch (error) {
-    console.error('Error getting service availability:', error);
+    req.logger.error('Error getting service availability:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

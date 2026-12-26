@@ -20,5 +20,7 @@ const activationSchema = new mongoose.Schema({
 activationSchema.index({ user_id: 1, created_at: -1 });
 activationSchema.index({ phone_number_id: 1, status: 1 });
 activationSchema.index({ status: 1 });
+// Sweeper + provider poller scan on every tick — compound index keeps it cheap
+activationSchema.index({ status: 1, expires_at: 1 });
 
 module.exports = mongoose.model('Activation', activationSchema);

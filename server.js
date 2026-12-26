@@ -10,6 +10,8 @@ require('dotenv').config();
 
 const fs = require('fs');
 const connectDB = require('./config/db');
+const { validateEnv } = require('./config/env');
+const User = require('./models/User');
 
 const Database = require('./database');
 const { router: authRoutes, authenticateToken } = require('./routes/auth');
@@ -186,8 +188,22 @@ app.use((req, res) => {
 });
 
 const startServer = async () => {
+  const { warnings } = validateEnv();
+  warnings.forEach(w => logger.warn(`Env: ${w}`));
+
   await connectDB();
   await db.init();
+
+  // Admin bootstrap: promote ADMIN_EMAIL on every boot (idempotent)
+  if (process.env.ADMIN_EMAIL) {
+    const adminEmail = process.env.ADMIN_EMAIL.toLowerCase();
+    const res = await User.updateOne({ email: adminEmail }, { $set: { isAdmin: true } });
+    if (res.matchedCount) {
+      logger.info(`Admin bootstrap: ${adminEmail} is an admin`);
+    } else {
+      logger.warn(`ADMIN_EMAIL=${adminEmail} set but no user with that email exists yet`);
+    }
+  }
   server.listen(PORT, () => {
     logger.info(`🚀 TempSMS Pro running on port ${PORT}`);
     logger.info(`📱 Access: http://localhost:${PORT}`);

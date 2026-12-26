@@ -163,7 +163,7 @@ router.get('/handler_api.php', async (req, res) => {
         return res.send('BAD_ACTION');
     }
   } catch (err) {
-    console.error('Legacy API error:', err);
+    req.logger.error('Legacy API error:', err);
     return res.send('ERROR_SQL');
   }
 });

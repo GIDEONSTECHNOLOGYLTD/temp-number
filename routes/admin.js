@@ -110,7 +110,7 @@ router.get('/provider/status', adminAuth, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Provider status error:', error.message);
+    req.logger.error('Provider status error:', error.message);
     res.status(500).json({ error: 'Failed to fetch provider status' });
   }
 });
@@ -431,7 +431,7 @@ router.post('/provider/release-idle-twilio', adminAuth, async (req, res) => {
         await PhoneNumber.updateOne({ _id: n._id }, { $set: { is_active: false } });
         released++;
       } catch (err) {
-        console.error(`Failed to release ${n.number}:`, err.message);
+        req.logger.error(`Failed to release ${n.number}:`, err.message);
       }
     }
 

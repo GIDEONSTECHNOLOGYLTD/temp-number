@@ -19,6 +19,5 @@ const userSchema = new mongoose.Schema({
 }, { _id: false, versionKey: false });
 
 userSchema.index({ isAdmin: 1 });
-userSchema.index({ apiKey: 1 });
 
 module.exports = mongoose.model('User', userSchema);

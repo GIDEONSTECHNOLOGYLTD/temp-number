@@ -12,5 +12,6 @@ const transactionSchema = new mongoose.Schema({
 }, { _id: false, versionKey: false });
 
 transactionSchema.index({ user_id: 1, created_at: -1 });
+transactionSchema.index({ type: 1, status: 1 });
 
 module.exports = mongoose.model('Transaction', transactionSchema);

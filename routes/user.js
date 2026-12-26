@@ -23,7 +23,7 @@ router.get('/profile', authenticateToken, async (req, res) => {
       created_at: user.created_at
     });
   } catch (error) {
-    console.error('Error getting profile:', error);
+    req.logger.error('Error getting profile:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -41,7 +41,7 @@ router.get('/balance', authenticateToken, async (req, res) => {
       currency: 'USD'
     });
   } catch (error) {
-    console.error('Error getting balance:', error);
+    req.logger.error('Error getting balance:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -52,7 +52,7 @@ router.get('/transactions', authenticateToken, async (req, res) => {
     const transactions = await db.getUserTransactions(req.userId);
     res.json(transactions);
   } catch (error) {
-    console.error('Error getting transactions:', error);
+    req.logger.error('Error getting transactions:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -85,7 +85,7 @@ router.post('/add-funds', authenticateToken, async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Error adding funds:', error);
+    req.logger.error('Error adding funds:', error);
     res.status(500).json({ error: 'Failed to submit deposit' });
   }
 });

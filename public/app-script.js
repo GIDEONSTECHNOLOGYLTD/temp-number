@@ -87,7 +87,11 @@ class TempNumberApp {
             duration: Math.max(expires - created, 60000)
         };
 
-        if (this.socket) this.socket.emit('join-activation', a.id);
+        // Join WebSocket room for this activation
+        if (this.socket) {
+            this.socket.emit('join-activation', a.id);
+        }
+        this.startStatusPolling();
 
         document.getElementById('activationNumber').textContent = a.number;
         document.getElementById('activationSection').style.display = 'block';
@@ -404,6 +408,7 @@ class TempNumberApp {
         if (this.socket) {
             this.socket.emit('join-activation', data.id);
         }
+        this.startStatusPolling();
 
         document.getElementById('activationNumber').textContent = data.number;
         document.getElementById('activationSection').style.display = 'block';
@@ -419,6 +424,51 @@ class TempNumberApp {
         if (data.remaining_balance !== undefined) {
             document.querySelector('.balance-amount').textContent = `$${data.remaining_balance.toFixed(2)}`;
         }
+    }
+
+    // Polling fallback — if the socket drops (proxy restart, network blip),
+    // the activation status is still picked up within a few seconds.
+    startStatusPolling() {
+        this.stopStatusPolling();
+        this.statusPoll = setInterval(() => this.pollActivationStatus(), 4000);
+    }
+
+    stopStatusPolling() {
+        if (this.statusPoll) {
+            clearInterval(this.statusPoll);
+            this.statusPoll = null;
+        }
+    }
+
+    async pollActivationStatus() {
+        if (!this.currentActivation) { this.stopStatusPolling(); return; }
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`/api/activations/${this.currentActivation.id}`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (!res.ok) return;
+            const a = await res.json();
+
+            if (a.status === 'smsReceived') {
+                if (this.currentActivation.status !== 'smsReceived') {
+                    this.currentActivation.status = 'smsReceived';
+                    this.addSmsMessage({
+                        from: a.service || 'Service',
+                        message: a.message || (a.code ? `Your code: ${a.code}` : 'SMS received')
+                    });
+                    document.querySelector('.activation-status').textContent = 'SMS Received';
+                    document.querySelector('.activation-status').className = 'activation-status received';
+                    this.showToast('SMS received!', 'success');
+                    this.loadBalance();
+                }
+                this.stopStatusPolling();
+            } else if (['expired', 'cancelled', 'failed'].includes(a.status)) {
+                this.currentActivation.status = a.status;
+                this.expireActivation();
+                this.loadBalance();
+            }
+        } catch { /* transient network error — keep polling */ }
     }
 
     startTimer() {
@@ -488,6 +538,7 @@ class TempNumberApp {
     }
 
     expireActivation() {
+        this.stopStatusPolling();
         if (this.timer) {
             clearInterval(this.timer);
             this.timer = null;

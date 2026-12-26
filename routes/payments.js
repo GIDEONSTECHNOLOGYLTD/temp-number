@@ -5,6 +5,7 @@ const { v4: uuidv4 } = require('uuid');
 const { authenticateToken } = require('./auth');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
+const { depositBonus } = require('../utils/pricing');
 
 const router = express.Router();
 
@@ -21,6 +22,11 @@ router.post('/paystack/initialize', authenticateToken, async (req, res) => {
     const amountKobo = Math.round(parseFloat(amount) * 100);
     const reference = `TSMS-${uuidv4().replace(/-/g, '').substring(0, 16).toUpperCase()}`;
 
+    // Promo bonus advertised on /app/funds — credited on top of the paid amount
+    const paidUSD = parseFloat(amount);
+    const bonusUSD = depositBonus(paidUSD);
+    const creditUSD = parseFloat((paidUSD + bonusUSD).toFixed(2));
+
     const { data } = await axios.post(
       'https://api.paystack.co/transaction/initialize',
       {
@@ -28,14 +34,14 @@ router.post('/paystack/initialize', authenticateToken, async (req, res) => {
         amount: amountKobo,
         reference,
         callback_url: `${process.env.APP_URL || 'http://localhost:3000'}/api/payments/paystack/verify/${reference}`,
-        metadata: { userId: req.userId, amountUSD: parseFloat(amount) }
+        metadata: { userId: req.userId, amountUSD: creditUSD, paidUSD, bonusUSD }
       },
       { headers: { Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`, 'Content-Type': 'application/json' } }
     );
 
     res.json({ authorizationUrl: data.data.authorization_url, reference });
   } catch (error) {
-    console.error('Paystack init error:', error.response?.data || error.message);
+    req.logger.error('Paystack init error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Payment initialization failed' });
   }
 });
@@ -73,7 +79,7 @@ router.get('/paystack/verify/:reference', async (req, res) => {
 
     res.redirect('/app/funds?status=success');
   } catch (error) {
-    console.error('Paystack verify error:', error.response?.data || error.message);
+    req.logger.error('Paystack verify error:', error.response?.data || error.message);
     res.redirect('/app/funds?status=error');
   }
 });
@@ -106,7 +112,7 @@ router.post('/paystack/webhook', express.raw({ type: 'application/json' }), asyn
     }
     res.sendStatus(200);
   } catch (error) {
-    console.error('Paystack webhook error:', error);
+    req.logger.error('Paystack webhook error:', error);
     res.sendStatus(500);
   }
 });
@@ -159,7 +165,7 @@ router.post('/crypto/create', authenticateToken, async (req, res) => {
       expiresAt: data.expiration_estimate_date
     });
   } catch (error) {
-    console.error('NOWPayments create error:', error.response?.data || error.message);
+    req.logger.error('NOWPayments create error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Crypto payment creation failed' });
   }
 });
@@ -182,7 +188,7 @@ router.post('/crypto/webhook', async (req, res) => {
 
     // Fail closed: if no IPN secret is configured, reject all webhooks
     if (!process.env.NOWPAYMENTS_IPN_SECRET) {
-      console.error('NOWPayments webhook received but NOWPAYMENTS_IPN_SECRET is not configured');
+      req.logger.error('NOWPayments webhook received but NOWPAYMENTS_IPN_SECRET is not configured');
       return res.status(503).send('Webhook not configured');
     }
 
@@ -211,7 +217,7 @@ router.post('/crypto/webhook', async (req, res) => {
     }
     res.sendStatus(200);
   } catch (error) {
-    console.error('Crypto webhook error:', error);
+    req.logger.error('Crypto webhook error:', error);
     res.sendStatus(500);
   }
 });
@@ -259,7 +265,7 @@ router.post('/crypto/manual', authenticateToken, async (req, res) => {
 
     res.json({ success: true, message: 'Deposit submitted. It will be credited after confirmation.' });
   } catch (error) {
-    console.error('Manual crypto deposit error:', error.message);
+    req.logger.error('Manual crypto deposit error:', error.message);
     res.status(500).json({ error: 'Failed to submit deposit' });
   }
 });

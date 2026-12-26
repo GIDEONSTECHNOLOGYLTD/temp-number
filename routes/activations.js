@@ -44,8 +44,11 @@ router.post('/', authenticateToken, [
     }
 
     const provider = await getBestProvider(false);
+    // Simulation mode (fake SMS) is dev-only — never sell simulated activations
+    // in production where real money is involved.
+    const allowSimulation = process.env.NODE_ENV !== 'production';
 
-    if (!provider) {
+    if (!provider && !allowSimulation) {
       // No balance has been deducted yet — nothing to refund.
       return res.status(502).json({
         error: '5SIM is not funded. We stopped using Twilio for activations because those numbers are often rejected by WhatsApp/Telegram. Top up 5SIM to resume real activations.'
@@ -264,7 +267,7 @@ router.get('/:activationId', authenticateToken, async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Error getting activation:', error);
+    req.logger.error('Error getting activation:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -314,7 +317,7 @@ router.post('/:activationId/retry', authenticateToken, async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Error retrying activation:', error);
+    req.logger.error('Error retrying activation:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -361,7 +364,7 @@ router.post('/:activationId/cancel', authenticateToken, async (req, res) => {
     const user = await db.getUserById(userId);
     res.json({ success: true, status: 'cancelled', refunded, balance: user.balance });
   } catch (error) {
-    console.error('Error cancelling activation:', error);
+    req.logger.error('Error cancelling activation:', error);
     res.status(500).json({ error: 'Failed to cancel activation' });
   }
 });
@@ -384,7 +387,7 @@ router.get('/', authenticateToken, async (req, res) => {
     })));
 
   } catch (error) {
-    console.error('Error getting activations history:', error);
+    req.logger.error('Error getting activations history:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
