@@ -912,23 +912,26 @@
                                 </div>
                             </div>
                             <div id="cryptoAddressBox" style="display:none; margin: 16px 0; padding: 16px; background: rgba(0,0,0,0.3); border-radius: 12px;">
-                                <div class="form-label">Send the USD value to this <span id="cryptoTypeLabel"></span> address:</div>
+                                <div class="form-label">Send exactly <span id="cryptoAmount" style="color: var(--primary); font-weight: 700;"></span> <span id="cryptoTypeLabel"></span> to this address:</div>
                                 <div style="display:flex; gap:8px; align-items:center; margin-bottom:12px;">
                                     <input type="text" id="cryptoAddress" class="form-input" readonly style="flex:1; font-size:13px;">
                                     <button type="button" class="nav-btn" style="padding: 10px 14px;" onclick="copyCryptoAddress()">Copy</button>
                                 </div>
-                                <div class="form-group">
-                                    <label class="form-label">Transaction ID (txid / hash)</label>
-                                    <input type="text" id="cryptoTxid" class="form-input" placeholder="...">
+                                <div id="cryptoStatusBox" style="display:none; margin-top:12px; padding:12px; background: rgba(99,102,241,0.1); border-radius:8px;">
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <div class="loading-spinner" style="width:16px; height:16px;"></div>
+                                        <span id="cryptoStatusText" style="font-size:13px; color: var(--gray-400);">Waiting for payment...</span>
+                                    </div>
                                 </div>
-                                <button type="button" class="pay-button" onclick="submitCryptoDeposit()">
-                                    <i class="fas fa-check"></i> I've Paid
-                                </button>
+                                <div style="margin-top:12px; font-size:12px; color: var(--gray-500);">
+                                    <i class="fas fa-exclamation-triangle" style="margin-right:4px;"></i>
+                                    Send from a personal wallet (not an exchange). The exact amount is critical.
+                                </div>
                             </div>
                             <div id="cryptoGenerateBox">
                                 <p style="text-align: center; color: var(--gray-400); font-size: 14px; padding: 20px; background: rgba(0,0,0,0.3); border-radius: var(--radius-md);">
                                     <i class="fas fa-info-circle" style="margin-right: 8px;"></i>
-                                    Click "Generate Address" to get the wallet address for the selected coin.
+                                    Click "Generate Address" to get a unique payment address and amount.
                                 </p>
                             </div>
                         </div>
@@ -1012,7 +1015,18 @@
             document.querySelector(`.crypto-option.${crypto}`).classList.add('active');
             document.getElementById('cryptoAddressBox').style.display = 'none';
             document.getElementById('cryptoGenerateBox').style.display = 'block';
+            document.getElementById('cryptoStatusBox').style.display = 'none';
         }
+
+        // Map frontend crypto names to backend chain names
+        const cryptoChainMap = {
+            bitcoin: 'BTC',
+            ethereum: 'ETH',
+            usdt_erc20: 'USDT_TRC20', // TODO: ERC20 support later
+            avax: 'BNB', // fallback
+            pol: 'BNB', // fallback
+            usdt_polygon: 'USDT_TRC20', // fallback
+        };
 
         function getToken() {
             return localStorage.getItem('token');
@@ -1023,22 +1037,53 @@
             if (!token) { window.location.href = '/app/create-account'; return; }
             let amount = selectedAmount === 'custom' ? (customAmount || 0) : selectedAmount;
             if (amount < 5) { showToast('Minimum deposit is $5', 'error'); return; }
+            const chain = cryptoChainMap[selectedCrypto] || 'BTC';
             document.getElementById('loadingOverlay').classList.add('active');
-            fetch(`/api/payments/crypto/address/${selectedCrypto}`, { headers: { 'Authorization': `Bearer ${token}` } })
+            fetch('/api/crypto/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ amount, chain })
+            })
                 .then(r => r.json())
                 .then(data => {
                     document.getElementById('loadingOverlay').classList.remove('active');
                     if (data.error) { showToast(data.error, 'error'); return; }
                     document.getElementById('cryptoAddress').value = data.address;
-                    const cryptoLabels = { bitcoin: 'Bitcoin', ethereum: 'Ethereum', usdt_erc20: 'USDT (ERC-20)', avax: 'Avalanche (AVAX)', pol: 'POL', usdt_polygon: 'USDT (Polygon)' };
-                    document.getElementById('cryptoTypeLabel').textContent = cryptoLabels[selectedCrypto] || selectedCrypto;
+                    document.getElementById('cryptoAmount').textContent = data.cryptoAmount;
+                    document.getElementById('cryptoTypeLabel').textContent = data.cryptoCurrency;
                     document.getElementById('cryptoAddressBox').style.display = 'block';
                     document.getElementById('cryptoGenerateBox').style.display = 'none';
+                    document.getElementById('cryptoStatusBox').style.display = 'block';
+                    document.getElementById('cryptoStatusBox').dataset.txId = data.transactionId;
+                    document.getElementById('cryptoStatusText').textContent = 'Waiting for payment...';
+                    pollCryptoStatus(data.transactionId);
                 })
                 .catch(() => {
                     document.getElementById('loadingOverlay').classList.remove('active');
-                    showToast('Could not load address', 'error');
+                    showToast('Could not create payment', 'error');
                 });
+        }
+
+        function pollCryptoStatus(txId) {
+            const token = getToken();
+            const interval = setInterval(() => {
+                fetch(`/api/crypto/status/${txId}`, { headers: { 'Authorization': `Bearer ${token}` } })
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.status === 'completed') {
+                            clearInterval(interval);
+                            document.getElementById('cryptoStatusText').textContent = 'Payment confirmed! Balance credited.';
+                            document.getElementById('cryptoStatusText').style.color = 'var(--success)';
+                            showToast('Payment confirmed! Your balance has been credited.', 'success');
+                            setTimeout(() => window.location.href = '/app', 2000);
+                        } else if (data.status === 'failed' || data.status === 'expired') {
+                            clearInterval(interval);
+                            document.getElementById('cryptoStatusText').textContent = 'Payment expired or failed.';
+                            document.getElementById('cryptoStatusText').style.color = 'var(--danger)';
+                        }
+                    })
+                    .catch(() => {});
+            }, 10000); // poll every 10s
         }
 
         function copyCryptoAddress() {
@@ -1046,28 +1091,6 @@
             el.select();
             document.execCommand('copy');
             showToast('Address copied', 'success');
-        }
-
-        function submitCryptoDeposit() {
-            const token = getToken();
-            if (!token) { window.location.href = '/app/create-account'; return; }
-            let amount = selectedAmount === 'custom' ? (customAmount || 0) : selectedAmount;
-            const txid = document.getElementById('cryptoTxid').value.trim();
-            if (!txid || txid.length < 8) { showToast('Enter a valid transaction ID', 'error'); return; }
-            document.getElementById('loadingOverlay').classList.add('active');
-            fetch('/api/payments/crypto/manual', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                body: JSON.stringify({ amount, currency: selectedCrypto, txid })
-            }).then(r => r.json()).then(data => {
-                document.getElementById('loadingOverlay').classList.remove('active');
-                if (data.error) { showToast(data.error, 'error'); return; }
-                showToast(data.message, 'success');
-                setTimeout(() => window.location.href = '/app', 1500);
-            }).catch(() => {
-                document.getElementById('loadingOverlay').classList.remove('active');
-                showToast('Submission failed', 'error');
-            });
         }
 
         function updateSummary() {

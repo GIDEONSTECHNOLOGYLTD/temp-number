@@ -20,6 +20,8 @@ const userRoutes = require('./routes/user');
 const serviceRoutes = require('./routes/services');
 const webhookRoutes = require('./routes/webhooks');
 const paymentRoutes = require('./routes/payments');
+const cryptoRoutes = require('./routes/crypto');
+const cryptoMonitor = require('./services/cryptoMonitor');
 const adminRoutes = require('./routes/admin');
 const legacyApiRoutes = require('./routes/legacyApi');
 const { startSweeper } = require('./services/lifecycle');
@@ -113,6 +115,7 @@ app.use('/api/user', userRoutes);
 app.use('/api/services', serviceRoutes);
 app.use('/api/webhooks', webhookRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/crypto', cryptoRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/stubs', legacyApiRoutes);
 
@@ -210,6 +213,7 @@ const startServer = async () => {
     logger.info(`🔌 WebSocket enabled for real-time updates`);
     startSweeper(io, logger);
     startBot(logger);
+    cryptoMonitor.start();
 
     // Optional HTTPS listener (Telegram Mini Apps + secure access)
     if (process.env.TLS_CERT && process.env.TLS_KEY &&
