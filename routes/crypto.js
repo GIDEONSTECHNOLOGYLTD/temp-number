@@ -44,6 +44,7 @@ const CHAIN_DECIMALS = {
   LTC: 8,
   USDT_TRC20: 6,
   BNB: 8,        // Same as ETH — 8 decimals display precision
+  MATIC: 8,      // Same as ETH — 8 decimals display precision
 };
 
 // Unique fraction range: adds a random fraction to make each deposit unique.

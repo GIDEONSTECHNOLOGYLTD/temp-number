@@ -127,6 +127,21 @@ const CHAINS = {
       })).filter((tx) => tx.amount > 0);
     },
   },
+  MATIC: {
+    addressEnv: 'CRYPTO_MATIC_ADDRESS',
+    apiUrl: (addr) => `https://api.polygonscan.com/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.POLYGONSCAN_API_KEY || 'YourApiKeyToken'}`,
+    decimals: 18,
+    confirmationsNeeded: 50,
+    extractTx: (data) => {
+      if (data.status !== '1' || !data.result) return [];
+      return data.result.map((tx) => ({
+        txid: tx.hash,
+        amount: parseFloat(tx.value) / 1e18,
+        confirmations: parseInt(tx.confirmations || 0),
+        from: tx.from,
+      })).filter((tx) => tx.amount > 0);
+    },
+  },
 };
 
 class CryptoMonitor {

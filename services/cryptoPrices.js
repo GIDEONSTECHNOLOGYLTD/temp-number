@@ -11,6 +11,7 @@ const COINGECKO_IDS = {
   ETH: 'ethereum',
   LTC: 'litecoin',
   BNB: 'binancecoin',
+  MATIC: 'matic-network',
   USDT_TRC20: 'tether', // USDT ≈ $1, but we use CoinGecko for accuracy
 };
 
@@ -50,6 +51,7 @@ const FALLBACK_RATES = {
   LTC: 100,
   USDT_TRC20: 1,
   BNB: 600,
+  MATIC: 0.5,
 };
 
 async function getRate(chain) {
