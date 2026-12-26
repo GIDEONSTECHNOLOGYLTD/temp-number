@@ -9,16 +9,6 @@ start_command: "npm start"
 # Single replica is REQUIRED: the lifecycle sweeper, Telegram bot long-polling,
 # and Socket.IO activation rooms all assume one process. Scaling out would
 # cause double refunds and split bot updates.
-# Absolute minimum to attempt Free plan fit.
-scaling:
-  trigger: http_requests
-  min_cpu: 0.01
-  max_cpu: 0.01
-  min_memory: 128
-  max_memory: 128
-  min_replicas: 1
-  max_replicas: 1
-  max_http_requests_per_replica: 500
 
 health_check:
   type: http
