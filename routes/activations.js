@@ -391,31 +391,36 @@ router.post('/:activationId/cancel', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: `Cannot cancel an activation with status '${activation.status}'` });
     }
 
-    // Atomically claim the refund to prevent double-refund races
-    // (concurrent cancel + sweeper, or double-click).
+    // Atomically claim refund AND cancel in one write — the status guard
+    // means an SMS arriving mid-request can't be overwritten by 'cancelled'
+    // (which would give the user a refund AND the code).
     let refunded = 0;
-    if (activation.price > 0) {
-      const claimed = await Activation.findOneAndUpdate(
-        { _id: activationId, user_id: userId, refunded: { $ne: true } },
-        { $set: { refunded: true } },
-        { new: true }
-      );
-      if (claimed) {
-        await User.updateOne({ _id: userId }, { $inc: { balance: activation.price } });
-        await db.addTransaction({
-          id: uuidv4(),
-          user_id: userId,
-          type: 'refund',
-          amount: activation.price,
-          description: `Refund: activation cancelled (${activationId})`,
-          status: 'completed'
-        });
-        refunded = activation.price;
-      }
+    const claimFilter = {
+      _id: activationId, user_id: userId,
+      status: { $in: ['smsRequested', 'retryRequested'] },
+      ...(activation.price > 0 ? { refunded: { $ne: true } } : {}),
+    };
+    const claimUpdate = activation.price > 0
+      ? { $set: { refunded: true, status: 'cancelled' } }
+      : { $set: { status: 'cancelled' } };
+    const claimed = await Activation.findOneAndUpdate(claimFilter, claimUpdate, { new: true });
+
+    if (!claimed) {
+      return res.status(409).json({ error: 'Activation state changed — refresh and try again' });
     }
 
-    activation.status = 'cancelled';
-    await activation.save();
+    if (activation.price > 0) {
+      await User.updateOne({ _id: userId }, { $inc: { balance: activation.price } });
+      await db.addTransaction({
+        id: uuidv4(),
+        user_id: userId,
+        type: 'refund',
+        amount: activation.price,
+        description: `Refund: activation cancelled (${activationId})`,
+        status: 'completed'
+      });
+      refunded = activation.price;
+    }
 
     // Cancel the upstream order so the provider stops reserving it
     if (activation.provider && activation.provider !== 'simulation' && activation.provider_order_id) {

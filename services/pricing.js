@@ -9,6 +9,9 @@ const priceCache = new Map(); // key: `${country}/${service}` → { price, qty, 
 
 const MARGIN_PERCENT = 0.35; // 35% markup
 const MIN_MARGIN = 0.15;     // minimum $0.15 profit per activation
+// Hard floor on sell price — guarantees a minimum revenue per activation
+// even on the cheapest countries. Override with MIN_ACTIVATION_PRICE_USD.
+const MIN_SELL_PRICE = parseFloat(process.env.MIN_ACTIVATION_PRICE_USD || '2.00') || 2.00;
 
 function marginFor(cost) {
   return Math.max(cost * MARGIN_PERCENT, MIN_MARGIN);
@@ -65,7 +68,9 @@ async function getSellPrice(countryIso, serviceId) {
   if (!cost.price) return null;
 
   const margin = marginFor(cost.price);
-  const sellPrice = parseFloat((cost.price + margin).toFixed(2));
+  // Floor: never sell below MIN_SELL_PRICE — protects margin on cheap
+  // countries where 35% of a $0.10 cost would be a $0.05 profit.
+  const sellPrice = Math.max(parseFloat((cost.price + margin).toFixed(2)), MIN_SELL_PRICE);
 
   return {
     cost: cost.price,

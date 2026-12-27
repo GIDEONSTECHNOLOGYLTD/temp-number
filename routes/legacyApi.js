@@ -25,9 +25,14 @@ const SERVICE_CODES = {
   nf: 'netflix', am: 'amazon'
 };
 
-// SMS-Activate country ids → our codes (subset; our own lowercase codes also accepted)
+// SMS-Activate country ids → our codes. NOTE: in the classic protocol
+// id 0 = Russia, 1 = Ukraine, 2 = Kazakhstan — '0' was previously mis-mapped
+// to 'us', which would have sold US numbers to Russian API users.
 const COUNTRY_IDS = {
-  '187': 'us', '16': 'gb', '56': 'ca', '43': 'de', '78': 'fr', '175': 'au', '0': 'us'
+  '187': 'us', '16': 'gb', '56': 'ca', '43': 'de', '78': 'fr', '175': 'au',
+  // Well-known SMS-Activate ids (0=Russia, 1=Ukraine, 2=Kazakhstan, 3=China,
+  // 4=Philippines, 6=Indonesia, 7=Malaysia, 10=Vietnam)
+  '0': 'ru', '1': 'ua', '2': 'kz', '3': 'cn', '4': 'ph', '6': 'id', '7': 'my', '10': 'vn',
 };
 
 async function getUserByKey(req, res) {
@@ -162,28 +167,36 @@ router.get('/handler_api.php', async (req, res) => {
         const s = String(req.query.status);
 
         if (s === '8' && ['smsRequested', 'retryRequested'].includes(activation.status)) {
-          // Atomic refund claim — prevents double-refund races
+          // Atomic refund claim — status guard prevents cancelling an
+          // activation that delivered/completed between our read and write.
           const claimed = await Activation.findOneAndUpdate(
-            { _id: activation._id, refunded: { $ne: true } },
-            { $set: { refunded: true } },
+            { _id: activation._id, refunded: { $ne: true }, status: { $in: ['smsRequested', 'retryRequested'] } },
+            { $set: { refunded: true, status: 'cancelled' } },
             { new: true }
           );
-          if (claimed && activation.price > 0) {
+          if (claimed) {
             await User.updateOne({ _id: user._id }, { $inc: { balance: activation.price } });
             await Transaction.create({
               _id: uuidv4(), user_id: user._id, type: 'refund', amount: activation.price,
               description: `Refund: API cancel (${activation._id})`, status: 'completed'
             });
           }
-          activation.status = 'cancelled';
-          await activation.save();
+          // Tell the provider to release the order (stops further billing)
           if (activation.provider && activation.provider !== 'simulation' && activation.provider_order_id) {
             const p = providerByName(activation.provider);
             p?.cancelOrder?.(activation.provider_order_id).catch(() => {});
           }
           return res.send('ACCESS_CANCEL');
         }
-        if (s === '6') return res.send('ACCESS_ACTIVATION');
+        if (s === '6') {
+          // Finish/complete the activation — tell provider we're done so it
+          // stops waiting (and bills correctly for SMS-Activate orders).
+          if (activation.provider && activation.provider !== 'simulation' && activation.provider_order_id) {
+            const p = providerByName(activation.provider);
+            p?.finishOrder?.(activation.provider_order_id).catch(() => {});
+          }
+          return res.send('ACCESS_ACTIVATION');
+        }
         if (s === '1' || s === '3') return res.send('ACCESS_READY');
         return res.send('ERROR_SQL');
       }

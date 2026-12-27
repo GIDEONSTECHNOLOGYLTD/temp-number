@@ -11,8 +11,14 @@ async function refundActivation(activation, io, logger) {
   if (!activation.price || activation.price <= 0) return;
 
   const claimed = await Activation.findOneAndUpdate(
-    { _id: activation._id, refunded: { $ne: true } },
-    { $set: { refunded: true } },
+    {
+      _id: activation._id,
+      refunded: { $ne: true },
+      // Status guard: never refund an activation that delivered an SMS
+      // between the sweep's find() and this claim.
+      status: { $in: ['smsRequested', 'retryRequested'] },
+    },
+    { $set: { refunded: true, status: 'expired' } },
     { new: true }
   );
   if (!claimed) return; // someone else already refunded
@@ -79,7 +85,12 @@ async function sweepExpired(io, logger) {
       }
 
       await refundActivation(activation, io, logger);
-      await Activation.updateOne({ _id: activation._id }, { $set: { status: 'expired' } });
+      // Only mark expired if still pending — a concurrent SMS delivery or
+      // cancel must not be overwritten.
+      await Activation.updateOne(
+        { _id: activation._id, status: { $in: ['smsRequested', 'retryRequested'] } },
+        { $set: { status: 'expired' } }
+      );
 
       io?.to(`activation-${activation._id}`).emit('activation-expired', {
         id: activation._id,
@@ -116,10 +127,24 @@ async function pollProviderOrders(io, logger) {
       if (!provider || !provider.configured) continue;
       const order = await provider.checkOrder(activation.provider_order_id);
       if (order.status === 'RECEIVED' && order.code) {
+        // Atomic status transition — if the user cancelled or the sweeper
+        // expired this activation concurrently, don't resurrect it (which
+        // would deliver a code AND keep the refund = double payout).
+        const updated = await Activation.findOneAndUpdate(
+          { _id: activation._id, status: { $in: ['smsRequested', 'retryRequested'] } },
+          {
+            $set: {
+              status: 'smsReceived',
+              code: order.code,
+              message: order.text || `Your code: ${order.code}`,
+            }
+          },
+          { new: true }
+        );
+        if (!updated) continue;
         activation.status = 'smsReceived';
         activation.code = order.code;
-        activation.message = order.text || `Your code: ${order.code}`;
-        await activation.save();
+        activation.message = updated.message;
 
         const isCall = activation.channel === 'call';
         const eventName = isCall ? 'activation-call' : 'activation-sms';

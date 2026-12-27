@@ -268,8 +268,10 @@ class CryptoMonitor {
       // Find a pending deposit matching this amount (within tolerance)
       const pending = await this.findMatchingDeposit(chain, tx.amount, address);
       if (!pending) {
-        // No deposit expects this payment — skip permanently (amounts are
-        // unique per deposit, so it can never match a future one).
+        // No deposit expects this payment — log loudly so support can
+        // manually credit over/underpayments. Amounts are unique per
+        // deposit, so it can never match a future one either.
+        logger.warn(`UNMATCHED crypto tx ${tx.txid} on ${chain}: ${tx.amount} to ${address} — no pending deposit matched. May be an over/underpayment needing manual review.`);
         this.seenTxids.add(tx.txid);
         continue;
       }
@@ -334,15 +336,19 @@ class CryptoMonitor {
   }
 
   async findMatchingDeposit(chain, amount, address) {
-    // Tolerance based on chain decimals — allow for wallet rounding
+    // Tolerance absorbs float/rounding error only — payments are matched by
+    // EXACT expected amount, so underpayment beyond this never credits and
+    // overpayment always does (user can't lose funds by sending extra).
     const tolerances = {
-      BTC: 0.00001,      // 1000 satoshis
-      ETH: 0.00001,      // 0.00001 ETH
-      LTC: 0.00001,      // 1000 litoshis
-      USDT_TRC20: 0.01,  // $0.01 USDT
-      BNB: 0.00001,      // 0.00001 BNB
+      BTC: 0.000005,     // 500 satoshis
+      ETH: 0.000005,
+      LTC: 0.000005,
+      USDT_TRC20: 0.005, // half a cent
+      BNB: 0.000005,
+      MATIC: 0.000005,
     };
-    const tolerance = tolerances[chain] || 0.00001;
+    const tolerance = tolerances[chain] || 0.000005;
+    if (!address) return null; // never match without knowing our receiving address
 
     // Find pending crypto deposits for this chain
     const pending = await Transaction.find({
@@ -351,24 +357,29 @@ class CryptoMonitor {
       'metadata.chain': chain,
     }).sort({ created_at: -1 }).limit(50).lean();
 
+    let best = null;
     for (const tx of pending) {
-      // Match by address first (most precise), then by amount
       const expectedAddress = tx.metadata?.address;
       const expectedAmount = parseFloat(tx.metadata?.expectedCryptoAmount || 0);
+      if (!expectedAddress || !expectedAmount) continue;
 
-      // If address matches, check amount with tolerance
-      if (expectedAddress && address && expectedAddress === address) {
-        if (Math.abs(expectedAmount - amount) < tolerance) {
-          return tx;
-        }
-      }
+      // Address MUST match — amount-only matching could credit the wrong
+      // user when two pending deposits have similar amounts (birthday-paradox
+      // collisions are realistic at $5 deposits).
+      if (expectedAddress !== address) continue;
 
-      // Fallback: match by amount alone (within tolerance)
-      if (Math.abs(expectedAmount - amount) < tolerance) {
-        return tx;
+      // Credit when received >= expected - tolerance. Overpayments credit
+      // fully; small underpayments within tolerance also credit (wallet
+      // rounding), larger underpayments never match → user can claim support.
+      if (amount >= expectedAmount - tolerance) {
+        // All users share one address per chain, so amounts disambiguate.
+        // Pick the CLOSEST expected amount — an exact/near-exact match beats
+        // an overpayment match against a different pending deposit.
+        const diff = Math.abs(amount - expectedAmount);
+        if (!best || diff < best.diff) best = { tx, diff };
       }
     }
-    return null;
+    return best ? best.tx : null;
   }
 
   async creditDeposit(transaction, cryptoTx, chain) {
