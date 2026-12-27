@@ -55,9 +55,10 @@ router.post('/', authenticateToken, [
     }
 
     const provider = await getBestProvider(false);
-    // Simulation mode (fake SMS) is dev-only — never sell simulated activations
-    // in production where real money is involved.
-    const allowSimulation = process.env.NODE_ENV !== 'production';
+    // Simulation mode (fake SMS) must be explicitly enabled — never infer it
+    // from NODE_ENV, since a missing/misconfigured NODE_ENV on a deployed
+    // instance would sell fake activations for real money.
+    const allowSimulation = process.env.ALLOW_SIMULATION === 'true' && process.env.NODE_ENV !== 'production';
 
     // Check user balance first — if they can't afford it, tell them to deposit
     const userCheck = await User.findById(userId);
@@ -271,18 +272,19 @@ router.get('/:activationId', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Access denied' });
     }
 
-    // Check if activation has expired
+    // Report expiry but DON'T write status='expired' here — the sweeper owns
+    // that transition because it also issues the refund. If we mark it expired
+    // first, the sweeper's status filter skips it and the user never gets
+    // refunded.
     const now = new Date();
     const expiresAt = new Date(activation.expires_at);
-    
-    if (now > expiresAt && activation.status !== 'smsReceived') {
-      await db.updateActivationStatus(activationId, 'expired');
-      activation.status = 'expired';
-    }
+    const effectiveStatus = (now > expiresAt && ['smsRequested', 'retryRequested'].includes(activation.status))
+      ? 'expired'
+      : activation.status;
 
     res.json({
       id: activation.id,
-      status: activation.status,
+      status: effectiveStatus,
       message: activation.message,
       code: activation.code,
       number: activation.number,
@@ -312,6 +314,13 @@ router.post('/:activationId/retry', authenticateToken, async (req, res) => {
     // Verify user owns this activation
     if (activation.user_id !== userId) {
       return res.status(403).json({ error: 'Access denied' });
+    }
+
+    // Only pending activations may be retried — retrying a completed or
+    // cancelled one would flip it back to pending and the sweeper would
+    // refund a purchase the user already consumed (free-money exploit).
+    if (!['smsRequested', 'retryRequested'].includes(activation.status)) {
+      return res.status(400).json({ error: `Cannot retry an activation with status '${activation.status}'` });
     }
 
     // Update status to retry requested

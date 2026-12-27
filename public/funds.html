@@ -1170,7 +1170,9 @@
             
             if (selectedAmount === 'custom') {
                 amount = customAmount || 0;
-                bonus = amount * 0.1; // 10% bonus for custom
+                // Match server depositBonus(): exact tier amounts get the tier
+                // bonus, everything else gets 10%
+                bonus = bonusRates[amount] ?? amount * 0.1;
             } else {
                 amount = selectedAmount;
                 bonus = bonusRates[amount] || 0;

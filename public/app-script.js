@@ -256,7 +256,8 @@ class TempNumberApp {
     }
 
     setupWebSocket() {
-        this.socket = io();
+        // Send the JWT so the server can authorize activation-room joins
+        this.socket = io({ auth: { token: localStorage.getItem('token') } });
 
         this.socket.on('connect', () => {
             console.log('Connected to WebSocket server');
@@ -306,6 +307,8 @@ class TempNumberApp {
             localStorage.setItem('token', data.accessToken);
             localStorage.setItem('accessToken', data.accessToken);
             if (data.refreshToken) localStorage.setItem('refreshToken', data.refreshToken);
+            // Keep the socket's auth fresh so reconnects aren't rejected
+            if (this.socket) this.socket.auth = { token: data.accessToken };
             return true;
         } catch {
             return false;
@@ -451,7 +454,7 @@ class TempNumberApp {
             status: data.status,
             country: this.selectedCountry,
             startTime: Date.now(),
-            duration: 20 * 60 * 1000 // 20 minutes
+            duration: 15 * 60 * 1000 // matches backend expires_at (15 min)
         };
 
         // Join WebSocket room for this activation

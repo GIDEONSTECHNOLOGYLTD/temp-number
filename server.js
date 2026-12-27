@@ -154,16 +154,40 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// WebSocket connection handling
+const jwt = require('jsonwebtoken');
+const Activation = require('./models/Activation');
+const JWT_SECRET = process.env.JWT_SECRET;
+
+// WebSocket connection handling — authenticated so activation rooms can't be
+// joined by strangers to eavesdrop on private verification codes.
 io.on('connection', (socket) => {
   logger.info(`Client connected: ${socket.id}`);
 
+  // Authenticate via JWT in the handshake (same token as REST API)
+  try {
+    const token = socket.handshake.auth?.token;
+    if (token) {
+      const decoded = jwt.verify(token, JWT_SECRET);
+      socket.userId = decoded.userId;
+    }
+  } catch (_) { /* unauthenticated sockets may still receive public-sms */ }
+
   // This is for the private number activation feature
-  socket.on('join-activation', (activationId) => {
-    socket.join(`activation-${activationId}`);
-    logger.info(`Client ${socket.id} joined activation ${activationId}`);
+  socket.on('join-activation', async (activationId) => {
+    try {
+      // Only the activation's owner may join its room
+      const activation = await Activation.findById(activationId).select('user_id').lean();
+      if (!activation || !socket.userId || activation.user_id !== socket.userId) {
+        logger.warn(`Rejected join-activation ${activationId} for socket ${socket.id}`);
+        return;
+      }
+      socket.join(`activation-${activationId}`);
+      logger.info(`Client ${socket.id} joined activation ${activationId}`);
+    } catch (err) {
+      logger.error('join-activation error:', err.message);
+    }
   });
-  
+
   socket.on('disconnect', () => {
     logger.info(`Client disconnected: ${socket.id}`);
   });

@@ -41,12 +41,39 @@ async function sweepExpired(io, logger) {
 
   for (const activation of expired) {
     try {
-      // Cancel the provider order so we don't keep paying for a number that
-      // will never deliver (5sim refunds unclaimed orders on cancel).
+      // Race guard: an SMS may have arrived between expires_at and this sweep.
+      // Check the provider order first — if the code already landed, deliver
+      // it instead of refunding (otherwise we'd pay 5sim AND refund the user).
       if (activation.provider === 'fivesim' && activation.provider_order_id) {
         const { FiveSimProvider } = require('../providers');
         const provider = new FiveSimProvider();
         if (provider.configured) {
+          try {
+            const order = await provider.checkOrder(activation.provider_order_id);
+            if (order.status === 'RECEIVED' && order.code) {
+              await Activation.updateOne({ _id: activation._id }, {
+                $set: {
+                  status: 'smsReceived',
+                  code: order.code,
+                  message: order.text || `Your code: ${order.code}`
+                }
+              });
+              io?.to(`activation-${activation._id}`).emit('activation-sms', {
+                id: activation._id,
+                from: order.sender || activation.service_id,
+                message: order.text || `Your code: ${order.code}`,
+                code: order.code,
+                channel: activation.channel || 'sms',
+                timestamp: new Date().toISOString()
+              });
+              await provider.finishOrder(activation.provider_order_id).catch(() => {});
+              logger?.info(`Late SMS delivered for expired-window activation ${activation._id}`);
+              continue;
+            }
+          } catch (_) { /* fall through to normal expiry */ }
+
+          // No code arrived — cancel the order so 5sim stops reserving it
+          // (and refunds us if the provider supports it).
           await provider.cancelOrder(activation.provider_order_id).catch(() => {});
         }
       }

@@ -10,9 +10,12 @@ class Database {
     // MongoDB connection is managed externally via config/db.js
   }
 
-  // Seed default phone numbers and services (idempotent via upsert)
+  // Seed default phone numbers and services (idempotent via upsert).
+  // Fake pool numbers are ONLY for local simulation mode (dev) — in
+  // production all numbers come from the real provider on demand, and
+  // seeding fictional 555 numbers would pollute the public feed.
   async init() {
-    const phoneNumbers = [
+    const fakePoolNumbers = [
       { number: '+12025551001', country_code: 'US', country_name: 'United States' },
       { number: '+12025551002', country_code: 'US', country_name: 'United States' },
       { number: '+13125551001', country_code: 'US', country_name: 'United States' },
@@ -33,12 +36,24 @@ class Database {
       { number: '+61412345002', country_code: 'AU', country_name: 'Australia' }
     ];
 
-    for (const phone of phoneNumbers) {
-      await PhoneNumber.updateOne(
-        { number: phone.number },
-        { $setOnInsert: { _id: uuidv4(), ...phone } },
-        { upsert: true }
+    // Fake pool numbers exist ONLY for explicit simulation mode — never seed
+    // or activate them on a real deployment (missing NODE_ENV must not
+    // resurrect fictional numbers on the public feed).
+    const allowSim = process.env.ALLOW_SIMULATION === 'true' && process.env.NODE_ENV !== 'production';
+
+    if (!allowSim) {
+      await PhoneNumber.updateMany(
+        { number: { $in: fakePoolNumbers.map(p => p.number) } },
+        { $set: { is_active: false } }
       );
+    } else {
+      for (const phone of fakePoolNumbers) {
+        await PhoneNumber.updateOne(
+          { number: phone.number },
+          { $set: { is_active: true }, $setOnInsert: { _id: uuidv4(), ...phone } },
+          { upsert: true }
+        );
+      }
     }
 
     const services = [
