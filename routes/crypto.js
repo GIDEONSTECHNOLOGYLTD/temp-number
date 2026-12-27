@@ -21,6 +21,7 @@ const cryptoMonitor = require('../services/cryptoMonitor');
 const { getRate, getPrices } = require('../services/cryptoPrices');
 const { depositBonus } = require('../utils/pricing');
 const { buildPaymentUri } = require('../utils/paymentUri');
+const hdWallet = require('../services/crypto/hdWallet');
 const QRCode = require('qrcode');
 const winston = require('winston');
 
@@ -136,28 +137,62 @@ router.post('/create', authenticateToken, async (req, res) => {
     const creditUSD = parseFloat((paidUSD + bonusUSD).toFixed(2));
 
     const { cryptoAmount, cryptoAmountStr, rate } = await usdToCryptoUnique(creditUSD, chain);
-    const address = process.env[`CRYPTO_${chain}_ADDRESS`];
+
+    // HD mode: derive a unique deposit address per transaction when the
+    // chain's xpub is configured. Falls back to the shared env address.
+    const useHD = hdWallet.isHDEnabled(chain);
+    const staticAddress = process.env[`CRYPTO_${chain}_ADDRESS`];
+    let address = staticAddress;
+    let hdIndex = null;
+    let hdGroup = null;
 
     const txId = uuidv4();
-
-    // Create pending transaction
-    await Transaction.create({
+    const txData = {
       _id: txId,
       user_id: req.userId,
       type: 'deposit_pending',
       amount: creditUSD,
       currency: 'USD',
-      description: `Crypto deposit pending - chain:${chain} expected:${cryptoAmountStr} ${chain} address:${address}`,
+      description: '', // set after address is known
       status: 'pending',
       metadata: {
         chain,
-        address,
+        address: null,
         expectedCryptoAmount: cryptoAmount,
         paidUSD,
         bonusUSD,
         exchangeRate: rate,
       },
-    });
+    };
+
+    if (useHD) {
+      hdGroup = hdWallet.groupFor(chain);
+      // Allocate the next index for this xpub group. Index 0 is reserved —
+      // it's the main platform address. Retry on duplicate-key races.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const last = await Transaction.findOne(
+          { 'metadata.hdGroup': hdGroup, 'metadata.hdIndex': { $exists: true } },
+          { 'metadata.hdIndex': 1 }
+        ).sort({ 'metadata.hdIndex': -1 }).lean();
+        hdIndex = (last?.metadata?.hdIndex ?? 0) + 1;
+        address = hdWallet.deriveAddress(chain, hdIndex);
+        txData.metadata.address = address;
+        txData.metadata.hdIndex = hdIndex;
+        txData.metadata.hdGroup = hdGroup;
+        txData.description = `Crypto deposit pending - chain:${chain} hd:${hdGroup}/${hdIndex} expected:${cryptoAmountStr} ${chain} address:${address}`;
+        try {
+          await Transaction.create(txData);
+          break;
+        } catch (err) {
+          if (err.code !== 11000 || attempt === 4) throw err;
+          // duplicate hdIndex — another request grabbed it, retry
+        }
+      }
+    } else {
+      txData.metadata.address = staticAddress;
+      txData.description = `Crypto deposit pending - chain:${chain} expected:${cryptoAmountStr} ${chain} address:${staticAddress}`;
+      await Transaction.create(txData);
+    }
 
     // Payment deep-link + QR — scanning/opening prefills address AND amount
     // in the user's wallet app (BIP-21 / EIP-681 / TRON schemes).
@@ -281,8 +316,10 @@ router.get('/chains', async (req, res) => {
     const result = {};
 
     for (const chain of supportedChains) {
+      const hd = hdWallet.isHDEnabled(chain);
       result[chain] = {
         address: process.env[`CRYPTO_${chain}_ADDRESS`],
+        uniqueAddressPerDeposit: hd, // true = HD-derived address per deposit
         minDeposit: MIN_DEPOSIT_USD,
         exchangeRate: prices[chain] || null,
         decimals: CHAIN_DECIMALS[chain],

@@ -21,6 +21,7 @@ const { sha256 } = require('@noble/hashes/sha2.js');
 const { keccak_256 } = require('@noble/hashes/sha3.js');
 const { HDKey } = require('@scure/bip32');
 const { mnemonicToSeedSync, validateMnemonic } = require('@scure/bip39');
+const { wordlist } = require('@scure/bip39/wordlists/english.js');
 
 bitcoin.initEccLib(ecc);
 
@@ -121,7 +122,7 @@ async function main() {
 
   const mnemonic = fs.readFileSync(filePath, 'utf8').trim();
 
-  if (!validateMnemonic(mnemonic)) {
+  if (!validateMnemonic(mnemonic, wordlist)) {
     console.warn('⚠️  Mnemonic checksum invalid — possible typo.');
     console.warn('   Derived addresses may NOT match your wallet. Verify carefully.\n');
   }

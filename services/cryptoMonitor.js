@@ -249,10 +249,32 @@ class CryptoMonitor {
     }
   }
 
+  // All addresses we must watch on a chain: the main env address plus every
+  // address assigned to a live pending deposit (HD-derived per-deposit
+  // addresses). Capped to bound API call volume.
+  async getWatchAddresses(chain, mainAddr) {
+    const addrs = new Set(mainAddr ? [mainAddr] : []);
+    try {
+      const maxWatch = parseInt(process.env.HD_WATCH_MAX || '50', 10);
+      const depositAddrs = await Transaction.distinct('metadata.address', {
+        type: 'deposit_pending',
+        status: 'pending',
+        'metadata.chain': chain,
+        'metadata.address': { $exists: true, $ne: mainAddr || null },
+        created_at: { $gt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) },
+      });
+      for (const a of depositAddrs.slice(0, maxWatch)) if (a) addrs.add(a);
+    } catch (err) {
+      logger.error(`getWatchAddresses(${chain}):`, err.message);
+    }
+    return [...addrs];
+  }
+
   async pollChain(chain) {
     const cfg = CHAINS[chain];
-    const address = process.env[cfg.addressEnv];
-    const url = cfg.apiUrl(address);
+    const mainAddress = process.env[cfg.addressEnv];
+    const watchAddresses = await this.getWatchAddresses(chain, mainAddress);
+    if (watchAddresses.length === 0) return;
 
     // For UTXO chains (BTC/LTC) fetch the tip height so extractTx can
     // compute real confirmation counts from block_height.
@@ -266,40 +288,46 @@ class CryptoMonitor {
       }
     }
 
-    // Fetch tx history — try primary explorer, fall back to the no-key
-    // compatible endpoint when the primary rejects (missing/invalid API key).
-    // Etherscan-family APIs signal key errors as { status:'0', result:'<string>' }.
-    let data = null;
-    const urls = [cfg.apiUrl(address)];
-    if (cfg.fallbackApiUrl) urls.push(cfg.fallbackApiUrl(address));
-    for (const u of urls) {
-      try {
-        const res = await axios.get(u, { timeout: 15000 });
-        const d = res.data;
-        const isApiError = d && typeof d === 'object' && d.status === '0' && typeof d.result === 'string';
-        if (!isApiError) { data = d; break; }
-        logger.warn(`Explorer rejected ${chain} query (${d.result?.slice(0, 60)}) — trying fallback`);
-      } catch (e) {
-        logger.warn(`Explorer fetch failed for ${chain}: ${e.message}`);
+    const allTxs = [];
+    for (const address of watchAddresses) {
+      // Fetch tx history — try primary explorer, fall back to the no-key
+      // compatible endpoint when the primary rejects (missing/invalid API key).
+      // Etherscan-family APIs signal key errors as { status:'0', result:'<string>' }.
+      const url = cfg.apiUrl(address);
+      const urls = [url];
+      if (cfg.fallbackApiUrl) urls.push(cfg.fallbackApiUrl(address));
+      let data = null;
+      for (const u of urls) {
+        try {
+          const res = await axios.get(u, { timeout: 15000 });
+          const d = res.data;
+          const isApiError = d && typeof d === 'object' && d.status === '0' && typeof d.result === 'string';
+          if (!isApiError) { data = d; break; }
+          logger.warn(`Explorer rejected ${chain} query (${d.result?.slice(0, 60)}) — trying fallback`);
+        } catch (e) {
+          logger.warn(`Explorer fetch failed for ${chain}: ${e.message}`);
+        }
       }
+      if (data == null) {
+        logger.error(`All explorers failed for ${chain}/${address} — skipping this address`);
+        continue;
+      }
+      const txs = cfg.extractTx(data, { address, tipHeight });
+      for (const tx of txs) tx.address = address;
+      allTxs.push(...txs);
     }
-    if (data == null) {
-      logger.error(`All explorers failed for ${chain} — deposits on this chain will not be detected this cycle`);
-      return;
-    }
-    const txs = cfg.extractTx(data, { address, tipHeight });
 
-    for (const tx of txs) {
+    for (const tx of allTxs) {
       const dedupeKey = tx.ref || tx.txid;
       if (this.seenTxids.has(dedupeKey)) continue;
 
-      // Find a pending deposit matching this amount (within tolerance)
-      const pending = await this.findMatchingDeposit(chain, tx.amount, address);
+      // Find a pending deposit matching this payment's address + amount
+      const pending = await this.findMatchingDeposit(chain, tx.amount, tx.address);
       if (!pending) {
         // No deposit expects this payment — log loudly so support can
         // manually credit over/underpayments. Amounts are unique per
         // deposit, so it can never match a future one either.
-        logger.warn(`UNMATCHED crypto tx ${tx.txid} on ${chain}: ${tx.amount} to ${address} — no pending deposit matched. May be an over/underpayment needing manual review.`);
+        logger.warn(`UNMATCHED crypto tx ${tx.txid} on ${chain}: ${tx.amount} to ${tx.address} — no pending deposit matched. May be an over/underpayment needing manual review.`);
         this.seenTxids.add(dedupeKey);
         continue;
       }
@@ -332,13 +360,15 @@ class CryptoMonitor {
     }
 
     // Also check user-submitted txids that might not match by amount
-    await this.checkSubmittedTxids(chain, txs);
+    await this.checkSubmittedTxids(chain, allTxs);
   }
 
-  // Verify user-submitted txids that didn't match by amount
+  // Verify user-submitted txids that didn't match by amount.
+  // SECURITY: the tx must pay THIS deposit's address AND roughly its
+  // expected amount — otherwise anyone could submit a stranger's txid
+  // and claim free credit.
   async checkSubmittedTxids(chain, chainTxs) {
     try {
-      // Find pending deposits with user-submitted txids
       const pending = await Transaction.find({
         type: 'deposit_pending',
         status: 'pending',
@@ -349,13 +379,25 @@ class CryptoMonitor {
       for (const dep of pending) {
         const submittedTxid = dep.metadata.userSubmittedTxid;
         const chainTx = chainTxs.find(t => t.txid === submittedTxid);
+        if (!chainTx) continue;
 
-        if (chainTx) {
-          const cfg = CHAINS[chain];
-          if (chainTx.confirmations >= cfg.confirmationsNeeded) {
-            logger.info(`User-submitted txid verified: ${submittedTxid} for deposit ${dep._id}`);
-            await this.creditDeposit(dep, chainTx, chain);
-          }
+        // Must be a payment TO this deposit's address
+        if (dep.metadata?.address && chainTx.address && chainTx.address !== dep.metadata.address) {
+          logger.warn(`Submitted txid ${submittedTxid} pays ${chainTx.address}, not deposit address ${dep.metadata.address} — rejected`);
+          continue;
+        }
+        // Amount must cover the expected crypto amount (small tolerance)
+        const expected = parseFloat(dep.metadata?.expectedCryptoAmount || 0);
+        const tolerance = { BTC: 0.000005, LTC: 0.000005, ETH: 0.000005, BNB: 0.000005, MATIC: 0.000005, USDT_TRC20: 0.005 }[chain] || 0.000005;
+        if (expected > 0 && chainTx.amount < expected - tolerance) {
+          logger.warn(`Submitted txid ${submittedTxid} amount ${chainTx.amount} < expected ${expected} — rejected`);
+          continue;
+        }
+
+        const cfg = CHAINS[chain];
+        if (chainTx.confirmations >= cfg.confirmationsNeeded) {
+          logger.info(`User-submitted txid verified: ${submittedTxid} for deposit ${dep._id}`);
+          await this.creditDeposit(dep, chainTx, chain);
         }
       }
     } catch (err) {

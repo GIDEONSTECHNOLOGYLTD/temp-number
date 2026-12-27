@@ -20,5 +20,11 @@ const transactionSchema = new mongoose.Schema({
 transactionSchema.index({ user_id: 1, created_at: -1 });
 transactionSchema.index({ type: 1, status: 1 });
 transactionSchema.index({ 'metadata.chain': 1, status: 1 });
+// HD deposit addresses must never be reused — unique per (group, index).
+// Sparse so legacy deposits without hdIndex/hdGroup are excluded.
+transactionSchema.index(
+  { 'metadata.hdGroup': 1, 'metadata.hdIndex': 1 },
+  { unique: true, sparse: true }
+);
 
 module.exports = mongoose.model('Transaction', transactionSchema);
