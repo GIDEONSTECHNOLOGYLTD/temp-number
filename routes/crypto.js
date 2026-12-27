@@ -81,8 +81,8 @@ function generateUniqueAmount(baseCryptoAmount, chain) {
 // Retries until the amount doesn't collide with any pending deposit on the
 // same chain — a collision would credit the wrong user or strand a payment.
 async function usdToCryptoUnique(usdAmount, chain) {
-  const rate = await getRate(chain);
-  if (!rate) throw new Error(`No exchange rate available for ${chain}`);
+  const rate = await getRate(chain, { forPricing: true });
+  if (!rate) throw new Error(`Exchange rate temporarily unavailable for ${chain} — please try again in a moment`);
 
   const tolerance = 0.000005;
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -214,7 +214,7 @@ router.post('/create', authenticateToken, async (req, res) => {
       cryptoAmount: cryptoAmountStr,
       cryptoCurrency: chain,
       exchangeRate: rate,
-      exchangeRateSource: 'coingecko',
+      exchangeRateSource: 'market',
       paymentUri,
       qrDataUrl,
       status: 'pending',
@@ -222,8 +222,9 @@ router.post('/create', authenticateToken, async (req, res) => {
       instructions: `Send exactly ${cryptoAmountStr} ${chain} to the address above. Do not send from an exchange — use a personal wallet. The exact amount is critical for matching.`,
     });
   } catch (error) {
-    logger.error('Crypto create error:', error.message);
-    res.status(500).json({ error: 'Failed to create crypto payment' });
+    logger.error('Crypto create error:', error.stack || error);
+    const friendly = /exchange rate|unique deposit amount/i.test(error.message || '');
+    res.status(500).json({ error: friendly ? error.message : 'Failed to create crypto payment' });
   }
 });
 
