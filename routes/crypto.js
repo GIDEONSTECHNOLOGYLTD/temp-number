@@ -194,12 +194,16 @@ router.post('/create', authenticateToken, async (req, res) => {
       await Transaction.create(txData);
     }
 
-    // Payment deep-link + QR — scanning/opening prefills address AND amount
-    // in the user's wallet app (BIP-21 / EIP-681 / TRON schemes).
+    // Payment deep-link + QR. Only encode URI schemes that wallet scanners
+    // actually parse (BIP-21 / EIP-681). Non-standard schemes (tron:, bnb:,
+    // polygon:) and token deposits (USDT-TRC20) get the bare address —
+    // the user enters the exact amount shown on screen.
+    const URI_QR_CHAINS = new Set(['BTC', 'LTC', 'ETH']);
     const paymentUri = buildPaymentUri(chain, address, cryptoAmountStr);
+    const qrPayload = URI_QR_CHAINS.has(chain) ? (paymentUri || address) : address;
     let qrDataUrl = null;
     try {
-      qrDataUrl = await QRCode.toDataURL(paymentUri || address, {
+      qrDataUrl = await QRCode.toDataURL(qrPayload, {
         width: 256, margin: 1, color: { dark: '#000000', light: '#ffffff' },
       });
     } catch (_) { /* QR is a convenience — never fail the deposit over it */ }
@@ -215,7 +219,8 @@ router.post('/create', authenticateToken, async (req, res) => {
       cryptoCurrency: chain,
       exchangeRate: rate,
       exchangeRateSource: 'market',
-      paymentUri,
+      paymentUri: URI_QR_CHAINS.has(chain) ? paymentUri : null,
+      qrPrefillsAmount: URI_QR_CHAINS.has(chain) && !!paymentUri,
       qrDataUrl,
       status: 'pending',
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // matches cleanupExpired window

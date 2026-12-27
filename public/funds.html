@@ -942,10 +942,10 @@
                                 <div id="cryptoQrRow" style="display:none; align-items:center; gap:16px; margin-bottom:12px;">
                                     <img id="cryptoQrImg" alt="Payment QR code" style="width:140px;height:140px;border-radius:10px;background:#fff;padding:6px;">
                                     <div style="flex:1;">
-                                        <div style="font-size:12px;color:var(--gray-400);margin-bottom:8px;">Scan with your wallet app — address and amount are pre-filled.</div>
-                                        <a id="cryptoWalletLink" href="#" target="_blank" rel="noopener" class="nav-btn" style="display:inline-block;padding:10px 16px;text-decoration:none;">
-                                            <i class="fas fa-wallet" style="margin-right:6px;"></i>Open in wallet app
-                                        </a>
+                                        <div id="cryptoQrHint" style="font-size:12px;color:var(--gray-400);margin-bottom:8px;">Scan with your wallet app.</div>
+                                        <button type="button" id="cryptoWalletLink" class="nav-btn" style="display:inline-block;padding:10px 16px;border:none;cursor:pointer;" onclick="copyCryptoPaymentLink()">
+                                            <i class="fas fa-wallet" style="margin-right:6px;"></i>Copy payment link
+                                        </button>
                                     </div>
                                 </div>
                                 <div id="cryptoStatusBox" style="display:none; margin-top:12px; padding:12px; background: rgba(99,102,241,0.1); border-radius:8px;">
@@ -1176,18 +1176,16 @@
                     document.getElementById('cryptoStatusBox').style.display = 'block';
                     // QR + wallet deep-link (prefills address AND amount)
                     const qrRow = document.getElementById('cryptoQrRow');
+                    window._cryptoPaymentLink = data.paymentUri || data.address;
+                    const hint = document.getElementById('cryptoQrHint');
                     if (data.qrDataUrl) {
                         document.getElementById('cryptoQrImg').src = data.qrDataUrl;
                         qrRow.style.display = 'flex';
+                        hint.textContent = data.qrPrefillsAmount
+                            ? 'Scan with your wallet app — address and amount are pre-filled.'
+                            : 'Scan with your wallet app, then enter the exact amount shown above.';
                     } else {
                         qrRow.style.display = 'none';
-                    }
-                    const walletLink = document.getElementById('cryptoWalletLink');
-                    if (data.paymentUri) {
-                        walletLink.href = data.paymentUri;
-                        walletLink.style.display = 'inline-block';
-                    } else {
-                        walletLink.style.display = 'none';
                     }
                     document.getElementById('cryptoStatusBox').dataset.txId = data.transactionId;
                     document.getElementById('cryptoStatusText').textContent = 'Waiting for payment...';
@@ -1229,6 +1227,22 @@
             el.select();
             document.execCommand('copy');
             showToast('Address copied', 'success');
+        }
+
+        function copyCryptoPaymentLink() {
+            const link = window._cryptoPaymentLink || document.getElementById('cryptoAddress').value;
+            const done = () => showToast('Payment link copied — paste it into your wallet app', 'success');
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(link).then(done).catch(() => {
+                    const ta = document.createElement('textarea');
+                    ta.value = link; document.body.appendChild(ta); ta.select();
+                    document.execCommand('copy'); ta.remove(); done();
+                });
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = link; document.body.appendChild(ta); ta.select();
+                document.execCommand('copy'); ta.remove(); done();
+            }
         }
 
         function updateSummary() {
