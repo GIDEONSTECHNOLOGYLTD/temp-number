@@ -7,6 +7,7 @@ const { body, validationResult } = require('express-validator');
 const { v4: uuidv4 } = require('uuid');
 const User = require('../models/User');
 const RefreshToken = require('../models/RefreshToken');
+const LoginHistory = require('../models/LoginHistory');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../config/email');
 
 const router = express.Router();
@@ -43,6 +44,35 @@ async function issueRefreshToken(userId) {
   return token;
 }
 
+// Record a successful sign-in for the user's activity log. Best-effort —
+// never let history tracking break authentication.
+function parseUserAgent(ua = '') {
+  const os = /iPhone|iPad/.test(ua) ? 'iOS'
+    : /Android/.test(ua) ? 'Android'
+    : /Mac OS/.test(ua) ? 'macOS'
+    : /Windows/.test(ua) ? 'Windows'
+    : /Linux/.test(ua) ? 'Linux' : 'Unknown';
+  const browser = /Edg\//.test(ua) ? 'Edge'
+    : /OPR\//.test(ua) ? 'Opera'
+    : /Chrome\//.test(ua) ? 'Chrome'
+    : /Firefox\//.test(ua) ? 'Firefox'
+    : /Safari\//.test(ua) ? 'Safari' : 'Unknown';
+  return { browser, os };
+}
+
+async function recordLogin(userId, req, method) {
+  try {
+    const ua = String(req.headers['user-agent'] || '');
+    const { browser, os } = parseUserAgent(ua);
+    await LoginHistory.create({
+      user_id: userId,
+      ip: req.ip || req.headers['x-forwarded-for'] || null,
+      user_agent: ua.slice(0, 300),
+      browser, os, method,
+    });
+  } catch (_) { /* non-fatal */ }
+}
+
 // Apply rate limit to all /api/auth routes (register, login, refresh, reset, telegram)
 router.use(authLimiter);
 
@@ -69,6 +99,7 @@ router.post('/register', [
 
     const accessToken = signAccessToken({ _id: userId, email, isAdmin: false });
     const refreshToken = await issueRefreshToken(userId);
+    await recordLogin(userId, req, 'register');
 
     res.status(201).json({
       accessToken,
@@ -100,6 +131,7 @@ router.post('/login', [
 
     const accessToken = signAccessToken(user);
     const refreshToken = await issueRefreshToken(user._id);
+    await recordLogin(user._id, req, 'password');
 
     res.json({
       accessToken,
@@ -155,6 +187,7 @@ router.post('/telegram', async (req, res) => {
 
     const accessToken = signAccessToken(user);
     const refreshToken = await issueRefreshToken(user._id);
+    await recordLogin(user._id, req, 'telegram');
     res.json({ accessToken, refreshToken, user: { id: user._id, name: user.name, balance: user.balance, isAdmin: user.isAdmin } });
   } catch (error) {
     req.logger.error('Telegram login error:', error);

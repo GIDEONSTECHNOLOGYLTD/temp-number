@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const Database = require('../database');
 const User = require('../models/User');
 const RefreshToken = require('../models/RefreshToken');
+const LoginHistory = require('../models/LoginHistory');
 const { authenticateToken } = require('./auth');
 
 const router = express.Router();
@@ -146,6 +147,25 @@ router.post('/regenerate-api-key', authenticateToken, async (req, res) => {
   } catch (error) {
     req.logger.error('API key regen error:', error);
     res.status(500).json({ error: 'Failed to regenerate API key' });
+  }
+});
+
+// Recent sign-ins for the activity log (newest first, max 20)
+router.get('/login-history', authenticateToken, async (req, res) => {
+  try {
+    const logs = await LoginHistory.find({ user_id: req.userId })
+      .sort({ created_at: -1 }).limit(20).lean();
+    res.json(logs.map(l => ({
+      id: l._id,
+      ip: l.ip,
+      browser: l.browser,
+      os: l.os,
+      method: l.method,
+      created_at: l.created_at,
+    })));
+  } catch (error) {
+    req.logger.error('Login history error:', error);
+    res.status(500).json({ error: 'Failed to load activity' });
   }
 });
 

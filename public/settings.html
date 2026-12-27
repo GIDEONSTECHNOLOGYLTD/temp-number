@@ -99,8 +99,23 @@
         .empty-state i { font-size: 36px; margin-bottom: 12px; display: block; opacity: .4; }
         @media (max-width: 640px) {
             .tx-table th:nth-child(3), .tx-table td:nth-child(3) { display: none; }
-            .app-container { padding: 100px 14px 40px; }
-            .section-title { font-size: 28px; }
+            .app-container { padding: 96px 14px 40px; }
+            .section-title { font-size: 26px; }
+            .section-header { margin-bottom: 22px; }
+            .card { padding: 18px; }
+            .tabs { gap: 6px; margin-bottom: 20px; }
+            .tab { padding: 10px 14px; font-size: 13px; }
+            .btn-primary, .btn-danger { width: 100%; padding: 14px; }
+            .apikey-box { flex-direction: column; align-items: stretch; }
+            .apikey-box .btn-ghost { justify-content: center; }
+            .info-row { font-size: 13px; padding: 11px 0; }
+            .form-input { padding: 13px 14px; }
+            .navbar { padding: 12px 16px; }
+            .nav-btn span-label, .nav-btn { font-size: 13px; padding: 9px 14px; }
+        }
+        @media (max-width: 380px) {
+            .section-title { font-size: 22px; }
+            .tab { padding: 9px 11px; font-size: 12px; }
         }
 
         /* Toast */
@@ -142,6 +157,7 @@
             <button class="tab active" data-tab="profile"><i class="fas fa-user"></i> Profile</button>
             <button class="tab" data-tab="security"><i class="fas fa-shield-alt"></i> Security</button>
             <button class="tab" data-tab="transactions"><i class="fas fa-receipt"></i> Transactions</button>
+            <button class="tab" data-tab="activity"><i class="fas fa-clock"></i> Activity</button>
             <button class="tab danger-tab" data-tab="danger"><i class="fas fa-exclamation-triangle"></i> Danger Zone</button>
         </div>
 
@@ -210,6 +226,15 @@
                         <tbody id="txBody"><tr><td colspan="5" class="empty-state"><i class="fas fa-spinner fa-spin"></i>Loading…</td></tr></tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+
+        <!-- ACTIVITY -->
+        <div class="panel" id="panel-activity">
+            <div class="card" style="padding:0;overflow:hidden">
+                <div style="padding:20px 24px 0"><h3 style="margin-bottom:4px"><i class="fas fa-history"></i> Recent Sign-ins</h3>
+                <div class="card-sub" style="margin-bottom:8px">Last 20 times your account was accessed. Don't recognize one? Change your password immediately.</div></div>
+                <div id="activityList" style="padding:0 24px 24px"></div>
             </div>
         </div>
 
@@ -294,6 +319,7 @@
                 tab.classList.add('active');
                 document.getElementById('panel-' + tab.dataset.tab).classList.add('active');
                 if (tab.dataset.tab === 'transactions') loadTransactions();
+                if (tab.dataset.tab === 'activity') loadActivity();
             });
         });
 
@@ -408,6 +434,43 @@
                     <td><span class="tx-badge ${t.status || 'completed'}">${t.status || 'completed'}</span></td>
                 </tr>`;
             }).join('');
+        }
+
+        // ── Activity (login history) ──
+        function osIcon(os) {
+            return { iOS: 'fa-mobile-alt', Android: 'fa-mobile-alt', macOS: 'fa-laptop', Windows: 'fa-laptop', Linux: 'fa-laptop' }[os] || 'fa-globe';
+        }
+        function timeAgo(d) {
+            const s = Math.floor((Date.now() - new Date(d).getTime()) / 1000);
+            if (s < 60) return 'just now';
+            if (s < 3600) return Math.floor(s / 60) + 'm ago';
+            if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+            return Math.floor(s / 86400) + 'd ago';
+        }
+
+        async function loadActivity() {
+            const el = document.getElementById('activityList');
+            const res = await fetchWithAuth('/api/user/login-history');
+            if (!res || !res.ok) { el.innerHTML = '<div class="empty-state"><i class="fas fa-exclamation-circle"></i>Could not load activity</div>'; return; }
+            const logs = await res.json();
+            if (!logs.length) {
+                el.innerHTML = '<div class="empty-state"><i class="fas fa-clock"></i>No sign-ins recorded yet</div>';
+                return;
+            }
+            el.innerHTML = logs.map(l => `
+                <div class="info-row" style="align-items:flex-start">
+                    <div style="display:flex;align-items:center;gap:12px;min-width:0">
+                        <i class="fas ${osIcon(l.os)}" style="color:var(--primary-light);width:18px;text-align:center"></i>
+                        <div style="min-width:0">
+                            <div style="font-weight:600;font-size:14px">${l.browser || 'Unknown'} · ${l.os || 'Unknown device'}</div>
+                            <div style="font-size:12px;color:var(--gray-500)">${l.ip || 'unknown ip'} · ${l.method === 'telegram' ? 'Telegram login' : l.method === 'register' ? 'Account created' : 'Password login'}</div>
+                        </div>
+                    </div>
+                    <div style="text-align:right;flex-shrink:0">
+                        <div style="font-size:13px;color:var(--gray-400)">${timeAgo(l.created_at)}</div>
+                        <div style="font-size:11px;color:var(--gray-500)">${new Date(l.created_at).toLocaleString()}</div>
+                    </div>
+                </div>`).join('');
         }
 
         // ── Danger zone ──
