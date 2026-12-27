@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -133,6 +134,8 @@ app.get('/admin', (req, res) => sendPage(res, 'admin.html'));
 app.get('/app/funds', (req, res) => sendPage(res, 'funds.html'));
 app.get('/app/create-account', (req, res) => sendPage(res, 'create-account.html'));
 app.get('/reset-password', (req, res) => sendPage(res, 'reset-password.html'));
+app.get('/developers', (req, res) => sendPage(res, 'developers.html'));
+app.get('/api-docs', (req, res) => res.redirect('/developers'));
 
 // Health check
 app.get('/api/public/numbers', async (req, res) => {
@@ -259,5 +262,26 @@ startServer().catch((err) => {
   logger.error('Failed to start server:', err);
   process.exit(1);
 });
+
+// Graceful shutdown — finish in-flight requests, close sockets, disconnect DB
+function shutdown(signal) {
+  logger.info(`${signal} received — shutting down gracefully`);
+  server.close(async () => {
+    try {
+      cryptoMonitor.stop();
+      io.close();
+      await mongoose.connection.close();
+      logger.info('Clean shutdown complete');
+      process.exit(0);
+    } catch (err) {
+      logger.error('Shutdown error:', err);
+      process.exit(1);
+    }
+  });
+  // Force-exit if connections don't drain in 10s
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 module.exports = { app, server, io };

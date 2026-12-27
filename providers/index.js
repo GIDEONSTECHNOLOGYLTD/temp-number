@@ -1,45 +1,93 @@
 const TwilioProvider = require('./twilio');
 const FiveSimProvider = require('./fivesim');
+const SmsActivateProvider = require('./smsactivate');
+
+// Provider priority for user activations:
+//   1. 5sim     — cheapest SIM-backed numbers, best acceptance rate
+//   2. SMS-Activate — fallback: covers Russia/China + redundancy when 5sim
+//      is out of stock or down
+//   3. Twilio   — only when explicitly allowed (VoIP numbers often rejected)
+//
+// Each provider's balance is cached for 60s so we don't hammer provider
+// APIs on every activation request.
+
+const balanceCache = new Map(); // providerName -> { usable, ts }
+const BALANCE_CACHE_TTL = 60 * 1000;
+
+async function isUsable(provider) {
+  const name = provider.name;
+  const cached = balanceCache.get(name);
+  if (cached && Date.now() - cached.ts < BALANCE_CACHE_TTL) return cached.usable;
+
+  let usable = false;
+  try {
+    const { balance } = await provider.getBalance();
+    usable = balance > 0;
+  } catch (err) {
+    usable = false;
+  }
+  balanceCache.set(name, { usable, ts: Date.now() });
+  return usable;
+}
+
+function getProvider() {
+  const fivesim = new FiveSimProvider();
+  if (fivesim.configured) return fivesim;
+  const smsactivate = new SmsActivateProvider();
+  if (smsactivate.configured) return smsactivate;
+  const twilio = new TwilioProvider();
+  if (twilio.configured) return twilio;
+  return null;
+}
+
+// Ordered list of funded, usable providers for activation purchases.
+// Callers should try each in order until acquireNumber succeeds.
+async function getProviders(allowTwilio = false) {
+  const candidates = [];
+
+  const fivesim = new FiveSimProvider();
+  if (fivesim.configured && await isUsable(fivesim)) candidates.push(fivesim);
+
+  const smsactivate = new SmsActivateProvider();
+  if (smsactivate.configured && await isUsable(smsactivate)) candidates.push(smsactivate);
+
+  if (allowTwilio) {
+    const twilio = new TwilioProvider();
+    if (twilio.configured) candidates.push(twilio);
+  }
+
+  return candidates;
+}
 
 // Returns the configured SMS number provider, or null to fall back to simulation mode.
 // 5sim is preferred: SIM-backed (non-VoIP) numbers that WhatsApp/Telegram actually accept,
 // at ~$0.02/activation vs Twilio's $1.15/mo per number.
-function getProvider() {
-  const fivesim = new FiveSimProvider();
-  if (fivesim.configured) return fivesim;
-  const twilio = new TwilioProvider();
-  if (twilio.configured) return twilio;
-  return null;
+function getProviderSync() {
+  return getProvider();
 }
 
-// Same as getProvider but balance-aware. Pass allowTwilio=false to prevent
-// falling back to Twilio for user activations (Twilio numbers are often VoIP
-// and get rejected by WhatsApp/Telegram, causing losses).
-// Cache the 5sim balance check — it's called on every activation request and
-// would otherwise hammer the 5sim API (rate limits + latency). 60s is fresh
-// enough to notice a depleted balance quickly.
-let balanceCache = { usable: null, ts: 0 };
-const BALANCE_CACHE_TTL = 60 * 1000;
-
+// Back-compat: single best provider (first usable in priority order).
 async function getBestProvider(allowTwilio = true) {
-  const fivesim = new FiveSimProvider();
-  if (fivesim.configured) {
-    let usable = balanceCache.usable;
-    if (usable === null || Date.now() - balanceCache.ts > BALANCE_CACHE_TTL) {
-      try {
-        const { balance } = await fivesim.getBalance();
-        usable = balance > 0;
-      } catch (err) {
-        usable = false;
-      }
-      balanceCache = { usable, ts: Date.now() };
-    }
-    if (usable) return fivesim;
-  }
-  if (!allowTwilio) return null;
-  const twilio = new TwilioProvider();
-  if (twilio.configured) return twilio;
-  return null;
+  const providers = await getProviders(allowTwilio);
+  return providers[0] || null;
 }
 
-module.exports = { getProvider, getBestProvider, TwilioProvider, FiveSimProvider };
+// Instantiate a provider by the name stored on an Activation doc.
+function providerByName(name) {
+  switch (name) {
+    case 'fivesim': return new FiveSimProvider();
+    case 'smsactivate': return new SmsActivateProvider();
+    case 'twilio': return new TwilioProvider();
+    default: return null;
+  }
+}
+
+module.exports = {
+  getProvider: getProviderSync,
+  getBestProvider,
+  getProviders,
+  providerByName,
+  TwilioProvider,
+  FiveSimProvider,
+  SmsActivateProvider,
+};

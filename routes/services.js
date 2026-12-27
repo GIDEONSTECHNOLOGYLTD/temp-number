@@ -1,6 +1,6 @@
 const express = require('express');
 const Database = require('../database');
-const { getSupportedIsoCodes, getCountryName, isoTo5sim } = require('../utils/countries');
+const { getSupportedIsoCodes, getCountryName, isoTo5sim, COUNTRY_NAMES, isoNameToCode } = require('../utils/countries');
 const FiveSimProvider = require('../providers/fivesim');
 const { getSellPrice, getCountryPrices } = require('../services/pricing');
 
@@ -46,15 +46,52 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Get all countries — sourced from 5sim's supported country list
+// Get all countries — union of 5sim's list and SMS-Activate's (adds Russia,
+// China and other markets 5sim doesn't carry). `providers` field shows which
+// backends can serve each country.
 router.get('/countries', async (req, res) => {
   try {
-    const isoCodes = getSupportedIsoCodes();
-    const countries = isoCodes.map(iso => ({
+    const isoSet = new Set(getSupportedIsoCodes());
+    const providerMap = {}; // iso -> [providers]
+    for (const iso of isoSet) providerMap[iso] = ['fivesim'];
+
+    // Merge SMS-Activate countries (best-effort — provider may be unconfigured
+    // or unreachable; the 5sim list still returns in that case)
+    try {
+      const SmsActivateProvider = require('../providers/smsactivate');
+      const sa = new SmsActivateProvider();
+      if (sa.configured) {
+        const { engToId } = await sa.getCountries();
+        // Resolve SMS-Activate eng names → ISO: first our display names,
+        // then Intl.DisplayNames (covers countries outside 5sim's list).
+        const nameToIso = {};
+        for (const [iso, name] of Object.entries(COUNTRY_NAMES)) {
+          nameToIso[name.toLowerCase()] = iso;
+        }
+        for (const engName of engToId.keys()) {
+          if (!nameToIso[engName]) {
+            const iso = isoNameToCode(engName);
+            if (iso) nameToIso[engName] = iso;
+          }
+        }
+        const seenIso = new Set();
+        for (const [engName, saId] of engToId) {
+          const iso = nameToIso[engName];
+          if (iso && !seenIso.has(iso)) {
+            seenIso.add(iso);
+            isoSet.add(iso);
+            providerMap[iso] = [...new Set([...(providerMap[iso] || []), 'smsactivate'])];
+          }
+        }
+      }
+    } catch (_) { /* SMS-Activate catalog unavailable — 5sim list suffices */ }
+
+    const countries = [...isoSet].map(iso => ({
       code: iso.toLowerCase(),
       name: getCountryName(iso),
       fiveSimName: isoTo5sim(iso),
-      availableNumbers: 0, // 5sim provides numbers on-demand per activation
+      providers: providerMap[iso] || [],
+      availableNumbers: 0, // providers supply numbers on-demand per activation
     })).sort((a, b) => a.name.localeCompare(b.name));
 
     res.json(countries);
@@ -127,13 +164,8 @@ router.get('/:serviceId/countries/:countryId', async (req, res) => {
       return res.status(404).json({ error: 'Service not found' });
     }
 
-    // Check if country is supported by 5sim
-    const fiveSimCountry = isoTo5sim(countryId.toUpperCase());
-    if (!fiveSimCountry) {
-      return res.status(404).json({ error: 'Country not supported' });
-    }
-
-    // Get dynamic price from 5sim
+    // Get dynamic price — tries 5sim first, then SMS-Activate (covers
+    // countries like Russia/China that 5sim doesn't carry)
     const pricing = await getSellPrice(countryId.toUpperCase(), serviceId);
     if (!pricing) {
       return res.status(404).json({ error: 'Service not available in this country' });

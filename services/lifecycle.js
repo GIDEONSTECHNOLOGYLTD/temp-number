@@ -43,11 +43,11 @@ async function sweepExpired(io, logger) {
     try {
       // Race guard: an SMS may have arrived between expires_at and this sweep.
       // Check the provider order first — if the code already landed, deliver
-      // it instead of refunding (otherwise we'd pay 5sim AND refund the user).
-      if (activation.provider === 'fivesim' && activation.provider_order_id) {
-        const { FiveSimProvider } = require('../providers');
-        const provider = new FiveSimProvider();
-        if (provider.configured) {
+      // it instead of refunding (otherwise we'd pay the provider AND refund).
+      if (['fivesim', 'smsactivate'].includes(activation.provider) && activation.provider_order_id) {
+        const { providerByName } = require('../providers');
+        const provider = providerByName(activation.provider);
+        if (provider && provider.configured) {
           try {
             const order = await provider.checkOrder(activation.provider_order_id);
             if (order.status === 'RECEIVED' && order.code) {
@@ -92,21 +92,28 @@ async function sweepExpired(io, logger) {
   }
 }
 
-// Poll active 5sim orders for incoming SMS (5sim has no webhooks).
+// Poll active provider orders for incoming SMS (providers have no webhooks).
 // On RECEIVED: complete the activation, push the code over WebSocket, finish the order.
-async function pollFiveSimOrders(io, logger) {
-  const { FiveSimProvider } = require('../providers');
-  const provider = new FiveSimProvider();
-  if (!provider.configured) return;
+async function pollProviderOrders(io, logger) {
+  const { providerByName } = require('../providers');
 
   const active = await Activation.find({
-    provider: 'fivesim',
+    provider: { $in: ['fivesim', 'smsactivate'] },
     status: { $in: ['smsRequested', 'retryRequested'] },
     expires_at: { $gt: new Date() }
   });
 
+  // Group by provider name to reuse one instance per provider
+  const providers = {};
+  const getProvider = (name) => {
+    if (!providers[name]) providers[name] = providerByName(name);
+    return providers[name];
+  };
+
   for (const activation of active) {
     try {
+      const provider = getProvider(activation.provider);
+      if (!provider || !provider.configured) continue;
       const order = await provider.checkOrder(activation.provider_order_id);
       if (order.status === 'RECEIVED' && order.code) {
         activation.status = 'smsReceived';
@@ -141,10 +148,27 @@ async function pollFiveSimOrders(io, logger) {
         });
 
         await provider.finishOrder(activation.provider_order_id).catch(() => {});
-        logger?.info(`5sim SMS received for activation ${activation._id}: code ${order.code}`);
+        logger?.info(`${activation.provider} SMS received for activation ${activation._id}: code ${order.code}`);
+
+        // Notify API consumers via their per-activation webhook URL
+        if (activation.webhook_url) {
+          const axios = require('axios');
+          axios.post(activation.webhook_url, {
+            event: 'sms.received',
+            activationId: activation._id,
+            status: 'smsReceived',
+            code: order.code,
+            message: activation.message,
+            phoneNumber: phone?.number,
+            service: activation.service_id,
+            timestamp: new Date().toISOString(),
+          }, { timeout: 10000 }).catch(err =>
+            logger?.warn(`Activation webhook failed for ${activation._id}: ${err.message}`)
+          );
+        }
       }
     } catch (err) {
-      logger?.error(`5sim poll failed for ${activation.provider_order_id}:`, err.message);
+      logger?.error(`Provider order poll failed for ${activation.provider_order_id}:`, err.message);
     }
   }
 }
@@ -171,7 +195,7 @@ function startSweeper(io, logger, intervalMs = 60000) {
     sweepExpired(io, logger).catch(err => logger?.error('Sweeper error:', err.message));
   }, intervalMs);
   setInterval(() => {
-    pollFiveSimOrders(io, logger).catch(err => logger?.error('5sim poller error:', err.message));
+    pollProviderOrders(io, logger).catch(err => logger?.error('Provider order poller error:', err.message));
   }, 20000);
   setInterval(() => {
     sweepCryptoDeposits(logger).catch(err => logger?.error('Crypto sweep error:', err.message));
@@ -179,5 +203,5 @@ function startSweeper(io, logger, intervalMs = 60000) {
   logger?.info('Activation lifecycle sweeper started');
 }
 
-module.exports = { startSweeper, sweepExpired, refundActivation, pollFiveSimOrders };
+module.exports = { startSweeper, sweepExpired, refundActivation, pollProviderOrders, pollFiveSimOrders: pollProviderOrders };
 

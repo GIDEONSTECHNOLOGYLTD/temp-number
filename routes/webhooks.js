@@ -56,6 +56,21 @@ router.post('/twilio', async (req, res) => {
         
         req.logger.info(`Real SMS processed for activation ${activation.id}`);
 
+        // Notify API consumers via per-activation webhook
+        if (activation.webhook_url) {
+          const axios = require('axios');
+          axios.post(activation.webhook_url, {
+            event: 'sms.received',
+            activationId: activation.id,
+            status: 'smsReceived',
+            code,
+            message: smsData.body,
+            phoneNumber: smsData.to,
+            service: activation.service_id,
+            timestamp: new Date().toISOString(),
+          }, { timeout: 10000 }).catch(() => {});
+        }
+
         // Broadcast to all clients for the public feed
         req.io.emit('public-sms', {
           from: smsData.from,

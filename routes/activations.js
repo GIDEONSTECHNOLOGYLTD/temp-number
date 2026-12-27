@@ -4,7 +4,7 @@ const { body, validationResult } = require('express-validator');
 const Database = require('../database');
 const SMSGateway = require('../sms-gateway');
 const { authenticateToken } = require('./auth');
-const { getBestProvider } = require('../providers');
+const { getProviders, providerByName } = require('../providers');
 const { getSellPrice } = require('../services/pricing');
 const User = require('../models/User');
 const Activation = require('../models/Activation');
@@ -23,7 +23,8 @@ const smsGateway = new SMSGateway();
 router.post('/', authenticateToken, [
   body('serviceId').notEmpty().withMessage('Service ID is required'),
   body('countryId').isLength({ min: 2, max: 2 }).withMessage('Country ID must be 2 characters'),
-  body('channel').optional().isIn(['sms', 'call']).withMessage('Channel must be sms or call')
+  body('channel').optional().isIn(['sms', 'call']).withMessage('Channel must be sms or call'),
+  body('webhook_url').optional().isURL({ require_protocol: true }).withMessage('webhook_url must be a valid URL')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -31,7 +32,7 @@ router.post('/', authenticateToken, [
       return res.status(400).json({ error: errors.array()[0].msg });
     }
 
-    const { serviceId, countryId, channel = 'sms' } = req.body;
+    const { serviceId, countryId, channel = 'sms', webhook_url } = req.body;
     const userId = req.userId;
     const io = req.io;
     const logger = req.logger;
@@ -54,7 +55,10 @@ router.post('/', authenticateToken, [
       return res.status(404).json({ error: 'Service not available in this country' });
     }
 
-    const provider = await getBestProvider(false);
+    // Ordered usable providers — 5sim first, SMS-Activate as fallback.
+    // We try each in turn so a country 5sim doesn't carry (e.g. Russia,
+    // China) or a temporary 5sim outage doesn't block the sale.
+    const providers = await getProviders(false);
     // Simulation mode (fake SMS) must be explicitly enabled — never infer it
     // from NODE_ENV, since a missing/misconfigured NODE_ENV on a deployed
     // instance would sell fake activations for real money.
@@ -70,7 +74,7 @@ router.post('/', authenticateToken, [
       });
     }
 
-    if (!provider && !allowSimulation) {
+    if (providers.length === 0 && !allowSimulation) {
       // Provider unavailable — generic error, don't expose internal details
       return res.status(503).json({
         error: 'Service temporarily unavailable. Please try again in a few minutes or contact support.'
@@ -80,7 +84,7 @@ router.post('/', authenticateToken, [
     // Static pool availability only matters in simulation mode —
     // a real provider purchases fresh numbers on demand.
     let availableNumbers = [];
-    if (!provider) {
+    if (providers.length === 0) {
       const phoneNumbers = await db.getPhoneNumbers(countryId);
       const busyIds = await Activation.distinct('phone_number_id', {
         status: { $in: ['smsRequested', 'retryRequested'] },
@@ -121,7 +125,7 @@ router.post('/', authenticateToken, [
       });
     };
 
-    if (provider) {
+    if (providers.length > 0) {
       // ── Real provider flow: reuse an idle pool number or buy one, SMS arrives via webhook ──
       try {
         const busyPhoneIds = await Activation.distinct('phone_number_id', {
@@ -141,7 +145,20 @@ router.post('/', authenticateToken, [
         const excludedDocs = await PhoneNumber.find({ _id: { $in: excludedIds } }).lean();
         const excludedNumbers = excludedDocs.map(p => p.number);
 
-        const purchase = await provider.acquireNumber(countryId, excludedNumbers, serviceId, { channel });
+        // Try providers in priority order — 5sim first, SMS-Activate fallback.
+        // A provider that doesn't carry this country/service throws and we move on.
+        let purchase = null;
+        let lastErr = null;
+        for (const p of providers) {
+          try {
+            purchase = await p.acquireNumber(countryId, excludedNumbers, serviceId, { channel });
+            break;
+          } catch (err) {
+            lastErr = err;
+            logger.warn(`Provider ${p.name} failed for ${serviceId}/${countryId}: ${err.message}`);
+          }
+        }
+        if (!purchase) throw lastErr || new Error('All providers failed');
         const cc = countryId.toUpperCase();
 
         let phoneDoc = await PhoneNumber.findOne({ number: purchase.number });
@@ -173,6 +190,7 @@ router.post('/', authenticateToken, [
           provider: purchase.provider,
           provider_order_id: purchase.providerOrderId,
           channel,
+          webhook_url: webhook_url || null,
           price: price
         });
 
@@ -229,6 +247,7 @@ router.post('/', authenticateToken, [
       service_id: serviceId,
       expires_at,
       provider: 'simulation',
+      webhook_url: webhook_url || null,
       price: price
     });
 
@@ -399,8 +418,8 @@ router.post('/:activationId/cancel', authenticateToken, async (req, res) => {
     await activation.save();
 
     // Cancel the upstream order so the provider stops reserving it
-    if (activation.provider === 'fivesim' && activation.provider_order_id) {
-      const provider = await getBestProvider(false);
+    if (activation.provider && activation.provider !== 'simulation' && activation.provider_order_id) {
+      const provider = providerByName(activation.provider);
       provider?.cancelOrder?.(activation.provider_order_id).catch(() => {});
     }
 

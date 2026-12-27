@@ -40,9 +40,28 @@ async function getFiveSimPrice(countryIso, serviceId) {
   }
 }
 
+async function getProviderCost(countryIso, serviceId) {
+  // 1) 5sim (primary — cheapest)
+  const fiveSim = await getFiveSimPrice(countryIso, serviceId);
+  if (fiveSim.price) return { ...fiveSim, provider: 'fivesim' };
+
+  // 2) SMS-Activate fallback — covers countries 5sim doesn't carry
+  //    (Russia, China, etc.) and acts as a price ceiling check.
+  try {
+    const SmsActivateProvider = require('../providers/smsactivate');
+    const sa = new SmsActivateProvider();
+    if (sa.configured) {
+      const p = await sa.getPrice(countryIso, serviceId);
+      if (p && p.price) return { price: p.price, qty: p.qty, provider: 'smsactivate' };
+    }
+  } catch (_) { /* SMS-Activate unreachable — 5sim price stands */ }
+
+  return fiveSim; // { price: null, qty: 0 }
+}
+
 // Get our sell price for a service in a country
 async function getSellPrice(countryIso, serviceId) {
-  const cost = await getFiveSimPrice(countryIso, serviceId);
+  const cost = await getProviderCost(countryIso, serviceId);
   if (!cost.price) return null;
 
   const margin = marginFor(cost.price);
@@ -53,6 +72,7 @@ async function getSellPrice(countryIso, serviceId) {
     sellPrice,
     margin,
     qty: cost.qty,
+    provider: cost.provider,
     profitable: sellPrice > cost.price,
   };
 }

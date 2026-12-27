@@ -5,7 +5,7 @@ const Activation = require('../models/Activation');
 const PhoneNumber = require('../models/PhoneNumber');
 const Transaction = require('../models/Transaction');
 const Service = require('../models/Service');
-const { getBestProvider } = require('../providers');
+const { getProviders, providerByName } = require('../providers');
 const { getSellPrice } = require('../services/pricing');
 
 // ─── SMS-Activate / HeroSMS-compatible API ────────────────────────────────────
@@ -75,13 +75,14 @@ router.get('/handler_api.php', async (req, res) => {
         const service = await Service.findOne({ _id: serviceId, is_active: true }).lean();
         if (!service) return res.send('BAD_SERVICE');
 
-        // Dynamic pricing — same as web app. Falls back to static price only
-        // when 5sim pricing is unreachable (prevents selling below cost).
+        // Dynamic pricing — 5sim first, SMS-Activate fallback. If neither
+        // provider quotes a price we can't guarantee margin → refuse sale.
         const pricing = await getSellPrice(countryId.toUpperCase(), serviceId);
-        const price = pricing ? pricing.sellPrice : service.price;
+        if (!pricing) return res.send('NO_NUMBERS');
+        const price = pricing.sellPrice;
 
-        const provider = await getBestProvider(false);
-        if (!provider) return res.send('NO_NUMBERS');
+        const providers = await getProviders(false);
+        if (providers.length === 0) return res.send('NO_NUMBERS');
 
         // Atomic balance deduction (prevents double-spend race)
         const freshUser = await User.findOneAndUpdate(
@@ -103,7 +104,18 @@ router.get('/handler_api.php', async (req, res) => {
           const excludedDocs = await PhoneNumber.find({ _id: { $in: excludedIds } }).lean();
           const excludedNumbers = excludedDocs.map(p => p.number);
 
-          const purchase = await provider.acquireNumber(countryId, excludedNumbers, serviceId);
+          // Provider failover: 5sim → SMS-Activate
+          let purchase = null;
+          let lastErr = null;
+          for (const p of providers) {
+            try {
+              purchase = await p.acquireNumber(countryId, excludedNumbers, serviceId);
+              break;
+            } catch (err) {
+              lastErr = err;
+            }
+          }
+          if (!purchase) throw lastErr || new Error('All providers failed');
 
           let phoneDoc = await PhoneNumber.findOne({ number: purchase.number });
           if (!phoneDoc) {
@@ -114,11 +126,13 @@ router.get('/handler_api.php', async (req, res) => {
             });
           }
 
+          const webhookUrl = /^https?:\/\//i.test(req.query.webhook_url || '') ? req.query.webhook_url : null;
           const id = uuidv4();
           await Activation.create({
             _id: id, user_id: user._id, phone_number_id: phoneDoc._id,
             service_id: serviceId, expires_at: new Date(Date.now() + 15 * 60 * 1000),
-            provider: purchase.provider, provider_order_id: purchase.providerOrderId, price: price
+            provider: purchase.provider, provider_order_id: purchase.providerOrderId,
+            webhook_url: webhookUrl, price: price
           });
           await Transaction.create({
             _id: uuidv4(), user_id: user._id, type: 'purchase', amount: -price,
@@ -163,8 +177,9 @@ router.get('/handler_api.php', async (req, res) => {
           }
           activation.status = 'cancelled';
           await activation.save();
-          if (activation.provider === 'fivesim' && activation.provider_order_id) {
-            getBestProvider(false).then(p => p?.cancelOrder?.(activation.provider_order_id)).catch(() => {});
+          if (activation.provider && activation.provider !== 'simulation' && activation.provider_order_id) {
+            const p = providerByName(activation.provider);
+            p?.cancelOrder?.(activation.provider_order_id).catch(() => {});
           }
           return res.send('ACCESS_CANCEL');
         }

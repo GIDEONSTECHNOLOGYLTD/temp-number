@@ -9,6 +9,23 @@ const { depositBonus } = require('../utils/pricing');
 
 const router = express.Router();
 
+// Which deposit methods are actually live — public, no auth.
+// The frontend uses this to show/hide payment options honestly.
+router.get('/methods', (req, res) => {
+  const paystackKey = process.env.PAYSTACK_SECRET_KEY;
+  const cardEnabled = !!(paystackKey && !paystackKey.includes('your-') && paystackKey.length > 10);
+  const cryptoEnabled = true; // self-custody crypto is always available
+  res.json({
+    crypto: cryptoEnabled,
+    card: cardEnabled,
+    cardProvider: cardEnabled ? 'paystack' : null,
+    methods: [
+      ...(cryptoEnabled ? [{ id: 'crypto', label: 'Cryptocurrency', enabled: true }] : []),
+      ...(cardEnabled ? [{ id: 'card', label: 'Credit / Debit Card', enabled: true }] : []),
+    ],
+  });
+});
+
 // ── Paystack ──────────────────────────────────────────────────────────────────
 
 router.post('/paystack/initialize', authenticateToken, async (req, res) => {
