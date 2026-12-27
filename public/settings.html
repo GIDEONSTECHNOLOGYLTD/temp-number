@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+    <title>Settings - TempSMS Pro</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --primary: #6366f1; --primary-dark: #4f46e5; --primary-light: #818cf8;
+            --secondary: #ec4899; --dark: #0f172a; --dark-light: #1e293b;
+            --gray-300: #cbd5e1; --gray-400: #94a3b8; --gray-500: #64748b;
+            --success: #10b981; --error: #ef4444; --warning: #f59e0b;
+            --radius-md: 12px; --radius-lg: 16px;
+        }
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background: var(--dark); color: #fff; min-height: 100vh; }
+        .bg-animation { position: fixed; inset: 0; z-index: -1; overflow: hidden; }
+        .bg-gradient { position: absolute; width: 500px; height: 500px; border-radius: 50%; filter: blur(120px); opacity: .2; animation: float 25s infinite ease-in-out; }
+        .bg-gradient-1 { background: var(--primary); top: -100px; right: -100px; }
+        .bg-gradient-2 { background: var(--secondary); bottom: -100px; left: -100px; animation-delay: -8s; }
+        @keyframes float { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(20px,-20px) scale(1.1); } }
+        .bg-grid { position: fixed; inset: 0; z-index: -1; background-image: linear-gradient(rgba(255,255,255,.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.02) 1px, transparent 1px); background-size: 50px 50px; }
+
+        .navbar { position: fixed; top: 0; left: 0; right: 0; z-index: 100; padding: 16px 40px; background: rgba(15,23,42,.8); backdrop-filter: blur(20px); border-bottom: 1px solid rgba(255,255,255,.1); }
+        .nav-container { max-width: 900px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
+        .nav-logo { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+        .logo-icon { width: 42px; height: 42px; background: linear-gradient(135deg, var(--primary), var(--secondary)); border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; font-size: 18px; color: #fff; }
+        .logo-text { font-size: 22px; font-weight: 800; color: #fff; }
+        .logo-text span { background: linear-gradient(135deg, var(--primary-light), var(--secondary)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+        .nav-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: var(--radius-md); color: var(--gray-300); font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer; text-decoration: none; transition: all .2s; }
+        .nav-btn:hover { border-color: var(--primary); color: #fff; }
+
+        .app-container { max-width: 900px; margin: 0 auto; padding: 110px 24px 60px; }
+        .section-header { margin-bottom: 32px; }
+        .section-badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; background: rgba(99,102,241,.12); border: 1px solid rgba(99,102,241,.3); border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--primary-light); margin-bottom: 14px; }
+        .section-title { font-size: 36px; font-weight: 800; margin-bottom: 8px; }
+        .gradient { background: linear-gradient(135deg, var(--primary-light), var(--secondary)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+        .section-subtitle { color: var(--gray-400); font-size: 15px; }
+
+        /* Tabs */
+        .tabs { display: flex; gap: 8px; margin-bottom: 28px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+        .tabs::-webkit-scrollbar { display: none; }
+        .tab { flex-shrink: 0; padding: 11px 20px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1); border-radius: var(--radius-md); color: var(--gray-400); font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer; transition: all .2s; display: inline-flex; align-items: center; gap: 8px; }
+        .tab:hover { color: #fff; border-color: rgba(255,255,255,.2); }
+        .tab.active { background: rgba(99,102,241,.15); border-color: var(--primary); color: var(--primary-light); }
+        .tab.danger-tab.active { background: rgba(239,68,68,.12); border-color: var(--error); color: #fca5a5; }
+
+        .panel { display: none; }
+        .panel.active { display: block; animation: fadeUp .25s ease; }
+        @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+        .card { background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.08); border-radius: var(--radius-lg); padding: 24px; margin-bottom: 20px; }
+        .card h3 { font-size: 16px; font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
+        .card h3 i { color: var(--primary-light); }
+        .card .card-sub { font-size: 13px; color: var(--gray-500); margin-bottom: 20px; }
+
+        .form-group { margin-bottom: 18px; }
+        .form-label { display: block; font-size: 13px; font-weight: 600; color: var(--gray-400); margin-bottom: 8px; }
+        .form-input { width: 100%; padding: 14px 16px; background: rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.1); border-radius: var(--radius-md); color: #fff; font-size: 16px; font-family: inherit; transition: all .2s; }
+        .form-input:focus { outline: none; border-color: var(--primary); background: rgba(0,0,0,.4); }
+        .form-input:disabled { opacity: .55; }
+        .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+        @media (max-width: 560px) { .form-row { grid-template-columns: 1fr; } }
+
+        .btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 13px 26px; background: linear-gradient(135deg, var(--primary), var(--primary-dark)); border: none; border-radius: var(--radius-md); color: #fff; font-size: 14px; font-weight: 700; font-family: inherit; cursor: pointer; transition: all .2s; }
+        .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 8px 20px -6px var(--primary); }
+        .btn-primary:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+        .btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 13px 26px; background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.4); border-radius: var(--radius-md); color: #fca5a5; font-size: 14px; font-weight: 700; font-family: inherit; cursor: pointer; transition: all .2s; }
+        .btn-danger:hover { background: rgba(239,68,68,.2); }
+        .btn-danger:disabled { opacity: .5; cursor: not-allowed; }
+        .btn-ghost { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); border-radius: var(--radius-md); color: var(--gray-300); font-size: 13px; font-weight: 600; font-family: inherit; cursor: pointer; transition: all .2s; }
+        .btn-ghost:hover { border-color: var(--primary); color: #fff; }
+
+        .info-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 14px; }
+        .info-row:last-child { border-bottom: none; }
+        .info-label { color: var(--gray-400); }
+        .info-value { font-weight: 600; }
+
+        .apikey-box { display: flex; gap: 10px; align-items: center; }
+        .apikey-box input { flex: 1; font-family: monospace; font-size: 13px; }
+
+        /* Transactions */
+        .tx-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        .tx-table th { text-align: left; padding: 10px 12px; color: var(--gray-500); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid rgba(255,255,255,.1); }
+        .tx-table td { padding: 13px 12px; border-bottom: 1px solid rgba(255,255,255,.05); vertical-align: top; }
+        .tx-table tr:last-child td { border-bottom: none; }
+        .tx-amount { font-weight: 700; font-variant-numeric: tabular-nums; }
+        .tx-amount.pos { color: var(--success); }
+        .tx-amount.neg { color: var(--error); }
+        .tx-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+        .tx-badge.completed { background: rgba(16,185,129,.12); color: #34d399; }
+        .tx-badge.pending { background: rgba(245,158,11,.12); color: #fbbf24; }
+        .tx-badge.failed, .tx-badge.rejected, .tx-badge.expired { background: rgba(239,68,68,.12); color: #fca5a5; }
+        .tx-desc { color: var(--gray-400); font-size: 13px; max-width: 340px; }
+        .tx-date { color: var(--gray-500); font-size: 12px; white-space: nowrap; }
+        .empty-state { text-align: center; padding: 48px 20px; color: var(--gray-500); }
+        .empty-state i { font-size: 36px; margin-bottom: 12px; display: block; opacity: .4; }
+        @media (max-width: 640px) {
+            .tx-table th:nth-child(3), .tx-table td:nth-child(3) { display: none; }
+            .app-container { padding: 100px 14px 40px; }
+            .section-title { font-size: 28px; }
+        }
+
+        /* Toast */
+        .toast-container { position: fixed; top: 80px; left: 50%; transform: translateX(-50%); z-index: 1000; display: flex; flex-direction: column; gap: 10px; width: min(420px, calc(100vw - 32px)); }
+        .toast { display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: var(--dark-light); border: 1px solid rgba(255,255,255,.1); border-radius: var(--radius-md); box-shadow: 0 10px 30px rgba(0,0,0,.4); font-size: 14px; animation: toastIn .25s ease; }
+        .toast.success { border-left: 3px solid var(--success); }
+        .toast.error { border-left: 3px solid var(--error); }
+        .toast.info { border-left: 3px solid var(--primary); }
+        .toast i { font-size: 17px; }
+        .toast.success i { color: var(--success); } .toast.error i { color: var(--error); } .toast.info i { color: var(--primary-light); }
+        @keyframes toastIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+    <link rel="stylesheet" href="/mobile.css?v=1">
+</head>
+<body>
+    <div class="bg-animation"><div class="bg-gradient bg-gradient-1"></div><div class="bg-gradient bg-gradient-2"></div></div>
+    <div class="bg-grid"></div>
+
+    <nav class="navbar">
+        <div class="nav-container">
+            <a href="/app" class="nav-logo">
+                <div class="logo-icon"><i class="fas fa-mobile-alt"></i></div>
+                <span class="logo-text">Temp<span>SMS</span></span>
+            </a>
+            <div class="nav-items">
+                <button class="nav-btn" onclick="window.location.href='/app'"><i class="fas fa-arrow-left"></i> Back to Dashboard</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="app-container">
+        <div class="section-header">
+            <div class="section-badge"><i class="fas fa-cog"></i> Account</div>
+            <h1 class="section-title">Settings</h1>
+            <p class="section-subtitle">Manage your profile, security, and account.</p>
+        </div>
+
+        <div class="tabs" id="settingsTabs">
+            <button class="tab active" data-tab="profile"><i class="fas fa-user"></i> Profile</button>
+            <button class="tab" data-tab="security"><i class="fas fa-shield-alt"></i> Security</button>
+            <button class="tab" data-tab="transactions"><i class="fas fa-receipt"></i> Transactions</button>
+            <button class="tab danger-tab" data-tab="danger"><i class="fas fa-exclamation-triangle"></i> Danger Zone</button>
+        </div>
+
+        <!-- PROFILE -->
+        <div class="panel active" id="panel-profile">
+            <div class="card">
+                <h3><i class="fas fa-id-card"></i> Profile Information</h3>
+                <div class="card-sub">Your public account details.</div>
+                <div class="info-row"><span class="info-label">Email</span><span class="info-value" id="pEmail">—</span></div>
+                <div class="info-row"><span class="info-label">Member since</span><span class="info-value" id="pSince">—</span></div>
+                <div class="info-row"><span class="info-label">Current balance</span><span class="info-value" id="pBalance" style="color:var(--success)">—</span></div>
+            </div>
+            <div class="card">
+                <h3><i class="fas fa-edit"></i> Display Name</h3>
+                <div class="card-sub">Shown on your account and receipts.</div>
+                <div class="form-group">
+                    <label class="form-label">Name</label>
+                    <input type="text" id="nameInput" class="form-input" maxlength="80" placeholder="Your name">
+                </div>
+                <button class="btn-primary" id="saveNameBtn" onclick="saveName()"><i class="fas fa-save"></i> Save Changes</button>
+            </div>
+        </div>
+
+        <!-- SECURITY -->
+        <div class="panel" id="panel-security">
+            <div class="card">
+                <h3><i class="fas fa-key"></i> Change Password</h3>
+                <div class="card-sub">You'll be logged out of all devices after changing your password.</div>
+                <div class="form-group">
+                    <label class="form-label">Current password</label>
+                    <input type="password" id="curPass" class="form-input" autocomplete="current-password" placeholder="••••••••">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label">New password</label>
+                        <input type="password" id="newPass" class="form-input" autocomplete="new-password" placeholder="Min. 8 characters">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Confirm new password</label>
+                        <input type="password" id="newPass2" class="form-input" autocomplete="new-password" placeholder="Repeat new password">
+                    </div>
+                </div>
+                <button class="btn-primary" id="changePassBtn" onclick="changePassword()"><i class="fas fa-lock"></i> Update Password</button>
+            </div>
+            <div class="card">
+                <h3><i class="fas fa-code"></i> API Key</h3>
+                <div class="card-sub">Use this key for SMS-Activate-compatible API integrations. Regenerating immediately invalidates the old key.</div>
+                <div class="apikey-box">
+                    <input type="text" id="apiKeyInput" class="form-input" readonly>
+                    <button class="btn-ghost" onclick="copyApiKey()"><i class="fas fa-copy"></i> Copy</button>
+                </div>
+                <div style="margin-top:14px">
+                    <button class="btn-danger" id="regenKeyBtn" onclick="regenerateKey()"><i class="fas fa-sync-alt"></i> Regenerate API Key</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- TRANSACTIONS -->
+        <div class="panel" id="panel-transactions">
+            <div class="card" style="padding:0;overflow:hidden">
+                <div style="padding:20px 24px 0"><h3 style="margin-bottom:4px"><i class="fas fa-history"></i> Transaction History</h3>
+                <div class="card-sub" style="margin-bottom:8px">All deposits, purchases, and refunds on your account.</div></div>
+                <div style="overflow-x:auto">
+                    <table class="tx-table">
+                        <thead><tr><th>Date</th><th>Description</th><th>Type</th><th style="text-align:right">Amount</th><th>Status</th></tr></thead>
+                        <tbody id="txBody"><tr><td colspan="5" class="empty-state"><i class="fas fa-spinner fa-spin"></i>Loading…</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- DANGER ZONE -->
+        <div class="panel" id="panel-danger">
+            <div class="card" style="border-color:rgba(239,68,68,.3)">
+                <h3 style="color:#fca5a5"><i class="fas fa-trash-alt" style="color:var(--error)"></i> Delete Account</h3>
+                <div class="card-sub">Permanently deletes your account, API key, and session. Any remaining balance is forfeited. This cannot be undone.</div>
+                <div class="info-row" style="border-bottom:none;padding-bottom:0"><span class="info-label">Current balance</span><span class="info-value" id="dBalance" style="color:var(--warning)">—</span></div>
+                <div style="margin-top:18px">
+                    <div class="form-group" style="max-width:280px">
+                        <label class="form-label">Type your password to confirm</label>
+                        <input type="password" id="deletePass" class="form-input" autocomplete="current-password" placeholder="Your password">
+                    </div>
+                    <div class="form-group" style="max-width:280px">
+                        <label class="form-label">Type <b>DELETE</b> to confirm</label>
+                        <input type="text" id="deleteConfirm" class="form-input" placeholder="DELETE" autocomplete="off">
+                    </div>
+                </div>
+                <button class="btn-danger" id="deleteBtn" onclick="deleteAccount()"><i class="fas fa-trash-alt"></i> Permanently Delete Account</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-container" id="toastContainer"></div>
+    <script src="/ai-chat.js?v=1"></script>
+    <script>
+        // ── Auth helpers (same pattern as funds.html) ──
+        function getToken() { return localStorage.getItem('token'); }
+
+        async function refreshAccessToken() {
+            const refreshToken = localStorage.getItem('refreshToken');
+            if (!refreshToken) return false;
+            try {
+                const res = await fetch('/api/auth/refresh', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ refreshToken })
+                });
+                if (!res.ok) return false;
+                const data = await res.json();
+                localStorage.setItem('token', data.accessToken);
+                localStorage.setItem('accessToken', data.accessToken);
+                if (data.refreshToken) localStorage.setItem('refreshToken', data.refreshToken);
+                return true;
+            } catch { return false; }
+        }
+
+        async function fetchWithAuth(url, options = {}) {
+            let token = getToken();
+            if (!token) { window.location.href = '/app/create-account'; return null; }
+            options.headers = { ...options.headers, 'Authorization': `Bearer ${token}` };
+            let response = await fetch(url, options);
+            if (response.status === 401) {
+                const refreshed = await refreshAccessToken();
+                if (refreshed) {
+                    token = getToken();
+                    options.headers['Authorization'] = `Bearer ${token}`;
+                    response = await fetch(url, options);
+                } else {
+                    ['token','accessToken','refreshToken','user'].forEach(k => localStorage.removeItem(k));
+                    window.location.href = '/app/create-account';
+                    return null;
+                }
+            }
+            return response;
+        }
+
+        function showToast(msg, type = 'info') {
+            const icons = { success: 'fa-check-circle', error: 'fa-exclamation-circle', info: 'fa-info-circle' };
+            const el = document.createElement('div');
+            el.className = `toast ${type}`;
+            el.innerHTML = `<i class="fas ${icons[type] || icons.info}"></i><span>${msg}</span>`;
+            document.getElementById('toastContainer').appendChild(el);
+            setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 300); }, 3500);
+        }
+
+        // ── Tabs ──
+        document.querySelectorAll('#settingsTabs .tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('#settingsTabs .tab').forEach(t => t.classList.remove('active'));
+                document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+                tab.classList.add('active');
+                document.getElementById('panel-' + tab.dataset.tab).classList.add('active');
+                if (tab.dataset.tab === 'transactions') loadTransactions();
+            });
+        });
+
+        // ── Profile ──
+        async function loadProfile() {
+            const res = await fetchWithAuth('/api/user/profile');
+            if (!res || !res.ok) return;
+            const u = await res.json();
+            document.getElementById('pEmail').textContent = u.email;
+            document.getElementById('pBalance').textContent = `$${(u.balance || 0).toFixed(2)}`;
+            document.getElementById('dBalance').textContent = `$${(u.balance || 0).toFixed(2)}`;
+            document.getElementById('pSince').textContent = u.created_at ? new Date(u.created_at).toLocaleDateString() : '—';
+            document.getElementById('nameInput').value = u.name || '';
+            if (u.apiKey) document.getElementById('apiKeyInput').value = u.apiKey;
+        }
+
+        async function saveName() {
+            const btn = document.getElementById('saveNameBtn');
+            btn.disabled = true;
+            const res = await fetchWithAuth('/api/user/profile', {
+                method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: document.getElementById('nameInput').value })
+            });
+            btn.disabled = false;
+            if (res && res.ok) {
+                showToast('Name updated', 'success');
+                const u = JSON.parse(localStorage.getItem('user') || '{}');
+                u.name = document.getElementById('nameInput').value.trim();
+                localStorage.setItem('user', JSON.stringify(u));
+            } else {
+                const d = res ? await res.json().catch(() => ({})) : {};
+                showToast(d.error || 'Failed to update name', 'error');
+            }
+        }
+
+        // ── Security ──
+        async function changePassword() {
+            const cur = document.getElementById('curPass').value;
+            const n1 = document.getElementById('newPass').value;
+            const n2 = document.getElementById('newPass2').value;
+            if (n1 !== n2) return showToast('New passwords do not match', 'error');
+            if (n1.length < 8) return showToast('Password must be at least 8 characters', 'error');
+            const btn = document.getElementById('changePassBtn');
+            btn.disabled = true;
+            const res = await fetchWithAuth('/api/user/change-password', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ currentPassword: cur, newPassword: n1 })
+            });
+            btn.disabled = false;
+            if (res && res.ok) {
+                showToast('Password changed — please log in again', 'success');
+                setTimeout(() => {
+                    ['token','accessToken','refreshToken','user'].forEach(k => localStorage.removeItem(k));
+                    window.location.href = '/app/create-account';
+                }, 1500);
+            } else {
+                const d = res ? await res.json().catch(() => ({})) : {};
+                showToast(d.error || 'Failed to change password', 'error');
+            }
+        }
+
+        function copyApiKey() {
+            const v = document.getElementById('apiKeyInput').value;
+            navigator.clipboard?.writeText(v).then(() => showToast('API key copied', 'success'))
+                .catch(() => { document.getElementById('apiKeyInput').select(); document.execCommand('copy'); showToast('API key copied', 'success'); });
+        }
+
+        async function regenerateKey() {
+            if (!confirm('Regenerate your API key? The old key will stop working immediately.')) return;
+            const btn = document.getElementById('regenKeyBtn');
+            btn.disabled = true;
+            const res = await fetchWithAuth('/api/user/regenerate-api-key', { method: 'POST' });
+            btn.disabled = false;
+            if (res && res.ok) {
+                const d = await res.json();
+                document.getElementById('apiKeyInput').value = d.apiKey;
+                showToast('New API key generated', 'success');
+            } else {
+                showToast('Failed to regenerate key', 'error');
+            }
+        }
+
+        // ── Transactions ──
+        const TX_LABELS = {
+            purchase: 'Purchase', refund: 'Refund',
+            deposit_pending: 'Crypto Deposit', crypto_manual_pending: 'Crypto Deposit',
+            deposit: 'Deposit', admin_adjustment: 'Adjustment'
+        };
+        function txLabel(t) {
+            const base = TX_LABELS[t.type] || t.type || 'Transaction';
+            return t.status === 'pending' ? base + ' (pending)' : base;
+        }
+
+        async function loadTransactions() {
+            const body = document.getElementById('txBody');
+            const res = await fetchWithAuth('/api/user/transactions');
+            if (!res || !res.ok) { body.innerHTML = '<tr><td colspan="5" class="empty-state"><i class="fas fa-exclamation-circle"></i>Could not load transactions</td></tr>'; return; }
+            const txs = await res.json();
+            if (!txs.length) {
+                body.innerHTML = '<tr><td colspan="5" class="empty-state"><i class="fas fa-inbox"></i>No transactions yet — add funds to get started</td></tr>';
+                return;
+            }
+            body.innerHTML = txs.slice(0, 100).map(t => {
+                const amt = Number(t.amount) || 0;
+                const pos = amt >= 0;
+                const d = t.created_at ? new Date(t.created_at) : null;
+                return `<tr>
+                    <td class="tx-date">${d ? d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '—'}</td>
+                    <td class="tx-desc">${t.description || '—'}</td>
+                    <td>${txLabel(t)}</td>
+                    <td class="tx-amount ${pos ? 'pos' : 'neg'}" style="text-align:right">${pos ? '+' : '−'}$${Math.abs(amt).toFixed(2)}</td>
+                    <td><span class="tx-badge ${t.status || 'completed'}">${t.status || 'completed'}</span></td>
+                </tr>`;
+            }).join('');
+        }
+
+        // ── Danger zone ──
+        async function deleteAccount() {
+            const pass = document.getElementById('deletePass').value;
+            const confirmText = document.getElementById('deleteConfirm').value;
+            if (confirmText !== 'DELETE') return showToast('Type DELETE to confirm', 'error');
+            if (!pass) return showToast('Enter your password', 'error');
+            if (!confirm('This permanently deletes your account and forfeits any balance. Continue?')) return;
+            const btn = document.getElementById('deleteBtn');
+            btn.disabled = true;
+            const res = await fetchWithAuth('/api/user/account', {
+                method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: pass, confirm: confirmText })
+            });
+            btn.disabled = false;
+            if (res && res.ok) {
+                ['token','accessToken','refreshToken','user'].forEach(k => localStorage.removeItem(k));
+                showToast('Account deleted', 'success');
+                setTimeout(() => window.location.href = '/', 1200);
+            } else {
+                const d = res ? await res.json().catch(() => ({})) : {};
+                showToast(d.error || 'Failed to delete account', 'error');
+            }
+        }
+
+        // Init
+        if (!getToken()) { window.location.href = '/app/create-account'; }
+        else { loadProfile(); }
+    </script>
+</body>
+</html>

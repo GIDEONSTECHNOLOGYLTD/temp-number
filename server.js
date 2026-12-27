@@ -134,6 +134,7 @@ app.get('/app/', (req, res) => sendPage(res, 'app.html'));
 app.get('/dashboard', (req, res) => sendPage(res, 'dashboard.html'));
 app.get('/admin', (req, res) => sendPage(res, 'admin.html'));
 app.get('/app/funds', (req, res) => sendPage(res, 'funds.html'));
+app.get('/app/settings', (req, res) => sendPage(res, 'settings.html'));
 app.get('/app/create-account', (req, res) => sendPage(res, 'create-account.html'));
 app.get('/reset-password', (req, res) => sendPage(res, 'reset-password.html'));
 app.get('/developers', (req, res) => sendPage(res, 'developers.html'));

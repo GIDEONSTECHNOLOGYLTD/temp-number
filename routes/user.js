@@ -1,10 +1,14 @@
 const express = require('express');
+const bcrypt = require('bcrypt');
 const { v4: uuidv4 } = require('uuid');
 const Database = require('../database');
+const User = require('../models/User');
+const RefreshToken = require('../models/RefreshToken');
 const { authenticateToken } = require('./auth');
 
 const router = express.Router();
 const db = new Database();
+const SALT_ROUNDS = 10;
 
 // Get user profile
 router.get('/profile', authenticateToken, async (req, res) => {
@@ -87,6 +91,84 @@ router.post('/add-funds', authenticateToken, async (req, res) => {
   } catch (error) {
     req.logger.error('Error adding funds:', error);
     res.status(500).json({ error: 'Failed to submit deposit' });
+  }
+});
+
+// ── Settings endpoints ────────────────────────────────────────────────────────
+
+// Update display name (email changes require re-verification — not offered)
+router.patch('/profile', authenticateToken, async (req, res) => {
+  try {
+    const name = String(req.body.name || '').trim().slice(0, 80);
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+    const user = await User.findByIdAndUpdate(req.userId, { name }, { new: true }).lean();
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    res.json({ success: true, name: user.name });
+  } catch (error) {
+    req.logger.error('Profile update error:', error);
+    res.status(500).json({ error: 'Failed to update profile' });
+  }
+});
+
+// Change password — requires current password; revokes ALL sessions so a
+// stolen session can't survive a password change.
+router.post('/change-password', authenticateToken, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (!newPassword || newPassword.length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters' });
+    }
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const valid = await bcrypt.compare(String(currentPassword || ''), user.password_hash);
+    if (!valid) return res.status(400).json({ error: 'Current password is incorrect' });
+
+    user.password_hash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+    await user.save();
+    await RefreshToken.deleteMany({ user_id: req.userId });
+
+    res.json({ success: true, message: 'Password changed. Please log in again.' });
+  } catch (error) {
+    req.logger.error('Change password error:', error);
+    res.status(500).json({ error: 'Failed to change password' });
+  }
+});
+
+// Regenerate API key — old key stops working immediately (SMS-Activate-style
+// integrations must be updated). Returns the new key once.
+router.post('/regenerate-api-key', authenticateToken, async (req, res) => {
+  try {
+    const apiKey = uuidv4();
+    const user = await User.findByIdAndUpdate(req.userId, { apiKey }, { new: true }).lean();
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    res.json({ success: true, apiKey });
+  } catch (error) {
+    req.logger.error('API key regen error:', error);
+    res.status(500).json({ error: 'Failed to regenerate API key' });
+  }
+});
+
+// Delete account — requires password + explicit confirmation. Any remaining
+// balance is forfeited (crypto deposits already arrived are non-refundable).
+router.delete('/account', authenticateToken, async (req, res) => {
+  try {
+    const { password, confirm } = req.body;
+    if (confirm !== 'DELETE') {
+      return res.status(400).json({ error: 'Type DELETE to confirm account deletion' });
+    }
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const valid = await bcrypt.compare(String(password || ''), user.password_hash);
+    if (!valid) return res.status(400).json({ error: 'Password is incorrect' });
+
+    await RefreshToken.deleteMany({ user_id: req.userId });
+    await User.deleteOne({ _id: req.userId });
+    res.json({ success: true, message: 'Account deleted' });
+  } catch (error) {
+    req.logger.error('Account deletion error:', error);
+    res.status(500).json({ error: 'Failed to delete account' });
   }
 });
 
