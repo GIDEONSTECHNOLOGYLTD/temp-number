@@ -8,10 +8,17 @@ const transactionSchema = new mongoose.Schema({
   amount: { type: Number, required: true },
   description: { type: String },
   status: { type: String, default: 'completed' },
+  currency: { type: String, default: 'USD' },
+  // Crypto deposit matching data (chain, address, expectedCryptoAmount,
+  // userSubmittedTxid). Without this field Mongoose strict mode silently
+  // strips it and deposits can never be matched/credited.
+  metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
+  completed_at: { type: Date, default: null },
   created_at: { type: Date, default: Date.now }
 }, { _id: false, versionKey: false });
 
 transactionSchema.index({ user_id: 1, created_at: -1 });
 transactionSchema.index({ type: 1, status: 1 });
+transactionSchema.index({ 'metadata.chain': 1, status: 1 });
 
 module.exports = mongoose.model('Transaction', transactionSchema);

@@ -192,7 +192,20 @@ router.post('/crypto/webhook', async (req, res) => {
       return res.status(503).send('Webhook not configured');
     }
 
-    const sorted = JSON.stringify(req.body, Object.keys(req.body).sort());
+    // NOWPayments signs the IPN body with keys sorted recursively.
+    // JSON.stringify's replacer-array form is NOT equivalent — it whitelists
+    // keys at every level and drops nested fields, producing false rejects.
+    const sortKeysDeep = (obj) => {
+      if (Array.isArray(obj)) return obj.map(sortKeysDeep);
+      if (obj && typeof obj === 'object') {
+        return Object.keys(obj).sort().reduce((acc, k) => {
+          acc[k] = sortKeysDeep(obj[k]);
+          return acc;
+        }, {});
+      }
+      return obj;
+    };
+    const sorted = JSON.stringify(sortKeysDeep(req.body));
     const expected = crypto.createHmac('sha512', process.env.NOWPAYMENTS_IPN_SECRET)
       .update(sorted).digest('hex');
 
@@ -200,18 +213,20 @@ router.post('/crypto/webhook', async (req, res) => {
       return res.status(401).send('Invalid signature');
     }
 
-    const { payment_status, order_id, price_amount } = req.body;
+    const { payment_status, order_id, price_amount, payment_id } = req.body;
     if (['finished', 'confirmed'].includes(payment_status)) {
       const userIdMatch = order_id?.match(/TSMS-([^-]+-[^-]+-[^-]+-[^-]+-[^-]+)-\d+/);
       if (userIdMatch) {
         const userId = userIdMatch[1];
-        const already = await Transaction.findOne({ description: { $regex: `paymentId: ${req.body.payment_id}` }, status: 'completed' });
-        if (!already) {
+        // Atomically claim the pending deposit before crediting — prevents
+        // double-credit on webhook retries or concurrent deliveries.
+        const claimed = await Transaction.findOneAndUpdate(
+          { description: { $regex: `paymentId: ${payment_id}` }, status: 'pending' },
+          { $set: { status: 'completed', description: `Crypto deposit confirmed - paymentId: ${payment_id}` } },
+          { new: true }
+        );
+        if (claimed) {
           await User.findByIdAndUpdate(userId, { $inc: { balance: parseFloat(price_amount) } });
-          await Transaction.updateOne(
-            { description: { $regex: `paymentId: ${req.body.payment_id}` } },
-            { $set: { status: 'completed', description: `Crypto deposit confirmed - paymentId: ${req.body.payment_id}` } }
-          );
         }
       }
     }

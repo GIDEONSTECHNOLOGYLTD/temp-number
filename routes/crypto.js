@@ -86,12 +86,14 @@ async function usdToCrypto(usdAmount, chain) {
 // ── Create crypto deposit ────────────────────────────────────────────────────
 router.post('/create', authenticateToken, async (req, res) => {
   try {
-    const { amount, chain } = req.body;
+    const { amount } = req.body;
+    const chain = String(req.body.chain || '').toUpperCase();
+    const paidUSD = parseFloat(amount);
 
-    if (!amount || amount < MIN_DEPOSIT_USD) {
+    if (!Number.isFinite(paidUSD) || paidUSD < MIN_DEPOSIT_USD) {
       return res.status(400).json({ error: `Minimum deposit is $${MIN_DEPOSIT_USD}` });
     }
-    if (amount > MAX_DEPOSIT_USD) {
+    if (paidUSD > MAX_DEPOSIT_USD) {
       return res.status(400).json({ error: `Maximum deposit is $${MAX_DEPOSIT_USD}` });
     }
 
@@ -105,7 +107,6 @@ router.post('/create', authenticateToken, async (req, res) => {
     const user = await User.findById(req.userId).lean();
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const paidUSD = parseFloat(amount);
     const bonusUSD = depositBonus(paidUSD);
     const creditUSD = parseFloat((paidUSD + bonusUSD).toFixed(2));
 
@@ -146,7 +147,7 @@ router.post('/create', authenticateToken, async (req, res) => {
       exchangeRate: rate,
       exchangeRateSource: 'coingecko',
       status: 'pending',
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), // 1 hour
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // matches cleanupExpired window
       instructions: `Send exactly ${cryptoAmountStr} ${chain} to the address above. Do not send from an exchange — use a personal wallet. The exact amount is critical for matching.`,
     });
   } catch (error) {

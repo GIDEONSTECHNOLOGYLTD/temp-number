@@ -10,7 +10,12 @@ const RefreshToken = require('../models/RefreshToken');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../config/email');
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
+// Never fall back to a public constant — a guessable JWT secret lets anyone
+// forge admin tokens. env.js validation also enforces this in production.
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  throw new Error('JWT_SECRET environment variable is required');
+}
 const authLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 20,
@@ -171,8 +176,19 @@ router.post('/refresh', async (req, res) => {
     const user = await User.findById(stored.user_id).lean();
     if (!user || user.isBanned) return res.status(403).json({ error: 'Account not accessible' });
 
+    // Rotate the refresh token: issue a new one and shrink the old token's
+    // remaining life to a 120s grace window. The grace window prevents users
+    // being logged out when two API calls refresh concurrently, while still
+    // bounding the theft window for a stolen refresh token.
+    const newRefreshToken = await issueRefreshToken(user._id);
+    const graceExpiry = new Date(Date.now() + 120 * 1000);
+    await RefreshToken.updateOne(
+      { _id: stored._id },
+      { $set: { expires_at: graceExpiry < stored.expires_at ? graceExpiry : stored.expires_at } }
+    );
+
     const accessToken = signAccessToken(user);
-    res.json({ accessToken });
+    res.json({ accessToken, refreshToken: newRefreshToken });
   } catch (error) {
     req.logger.error('Refresh error:', error);
     res.status(500).json({ error: 'Token refresh failed' });

@@ -4,9 +4,18 @@ const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const PhoneNumber = require('../models/PhoneNumber');
 
-// Refund a single activation if it never received an SMS
+// Refund a single activation if it never received an SMS.
+// The refunded flag is claimed atomically so concurrent sweeps/cancels
+// can never double-refund the same activation.
 async function refundActivation(activation, io, logger) {
-  if (activation.refunded || !activation.price || activation.price <= 0) return;
+  if (!activation.price || activation.price <= 0) return;
+
+  const claimed = await Activation.findOneAndUpdate(
+    { _id: activation._id, refunded: { $ne: true } },
+    { $set: { refunded: true } },
+    { new: true }
+  );
+  if (!claimed) return; // someone else already refunded
 
   await User.updateOne({ _id: activation.user_id }, { $inc: { balance: activation.price } });
   await Transaction.create({
@@ -17,7 +26,6 @@ async function refundActivation(activation, io, logger) {
     description: `Auto-refund: no SMS received (activation ${activation._id})`,
     status: 'completed'
   });
-  await Activation.updateOne({ _id: activation._id }, { $set: { refunded: true } });
 
   logger?.info(`Refunded $${activation.price} to user ${activation.user_id} (activation ${activation._id})`);
 }
@@ -33,6 +41,16 @@ async function sweepExpired(io, logger) {
 
   for (const activation of expired) {
     try {
+      // Cancel the provider order so we don't keep paying for a number that
+      // will never deliver (5sim refunds unclaimed orders on cancel).
+      if (activation.provider === 'fivesim' && activation.provider_order_id) {
+        const { FiveSimProvider } = require('../providers');
+        const provider = new FiveSimProvider();
+        if (provider.configured) {
+          await provider.cancelOrder(activation.provider_order_id).catch(() => {});
+        }
+      }
+
       await refundActivation(activation, io, logger);
       await Activation.updateOne({ _id: activation._id }, { $set: { status: 'expired' } });
 

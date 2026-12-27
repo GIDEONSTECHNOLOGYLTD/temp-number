@@ -305,6 +305,7 @@ class TempNumberApp {
             const data = await res.json();
             localStorage.setItem('token', data.accessToken);
             localStorage.setItem('accessToken', data.accessToken);
+            if (data.refreshToken) localStorage.setItem('refreshToken', data.refreshToken);
             return true;
         } catch {
             return false;

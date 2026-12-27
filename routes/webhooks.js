@@ -1,7 +1,7 @@
 const express = require('express');
 const SMSGateway = require('../sms-gateway');
 const Database = require('../database');
-const { getBestProvider } = require('../providers');
+const { TwilioProvider } = require('../providers');
 
 const router = express.Router();
 const db = new Database();
@@ -10,16 +10,22 @@ const smsGateway = new SMSGateway();
 // Twilio webhook endpoint
 router.post('/twilio', async (req, res) => {
   try {
-    const provider = await getBestProvider();
-
-    // Verify the request genuinely came from Twilio when credentials are configured
-    if (provider && provider.name === 'twilio') {
+    // Verify the request genuinely came from Twilio whenever Twilio
+    // credentials are configured — regardless of which provider is currently
+    // active for activations. Without this, anyone could forge an SMS and
+    // mark activations as received with fake codes.
+    const twilio = new TwilioProvider();
+    if (twilio.configured) {
       const url = `${process.env.APP_URL}/api/webhooks/twilio`;
       const signature = req.headers['x-twilio-signature'];
-      if (!provider.validateSignature(url, req.body, signature)) {
+      if (!twilio.validateSignature(url, req.body, signature)) {
         req.logger.warn('Twilio webhook rejected: invalid signature');
         return res.status(403).send('Forbidden');
       }
+    } else {
+      // No Twilio account configured → no legitimate Twilio traffic can exist.
+      req.logger.warn('Twilio webhook rejected: provider not configured');
+      return res.status(403).send('Forbidden');
     }
 
     const smsData = smsGateway.processTwilioWebhook(req.body);
@@ -69,9 +75,17 @@ router.post('/twilio', async (req, res) => {
   }
 });
 
-// Vonage webhook endpoint
+// Vonage webhook endpoint — no Vonage provider exists, so this is gated
+// behind an optional shared secret. Without VONAGE_WEBHOOK_SECRET set the
+// endpoint is disabled to prevent forged-SMS injection.
 router.post('/vonage', async (req, res) => {
   try {
+    const secret = process.env.VONAGE_WEBHOOK_SECRET;
+    if (!secret || req.headers['x-webhook-secret'] !== secret) {
+      req.logger.warn('Vonage webhook rejected: not configured or bad secret');
+      return res.status(403).send('Forbidden');
+    }
+
     const smsData = smsGateway.processVonageWebhook(req.body);
     
     // Similar processing as Twilio

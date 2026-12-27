@@ -29,18 +29,27 @@ const CHAINS = {
   BTC: {
     addressEnv: 'CRYPTO_BTC_ADDRESS',
     apiUrl: (addr) => `https://api.blockcypher.com/v1/btc/main/addrs/${addr}?unspentOnly=false&limit=50`,
+    // BlockCypher txrefs carry block_height, not a confirmations count —
+    // we fetch the chain tip to compute confirmations ourselves.
+    tipUrl: 'https://api.blockcypher.com/v1/btc/main',
     decimals: 8,
     confirmationsNeeded: 2,
-    extractTx: (data) => {
+    extractTx: (data, ctx) => {
       const txs = [];
       for (const tx of (data.txrefs || [])) {
-        const received = tx.tx_output_n > 0 ? tx.value : 0;
+        // tx_output_n >= 0 means THIS address received in that output.
+        // Index 0 is valid — the old "> 0" check silently dropped the most
+        // common payment position (first output of a tx).
+        const received = tx.tx_output_n >= 0 ? tx.value : 0;
         if (received > 0) {
+          const confirmations = tx.block_height && ctx.tipHeight
+            ? ctx.tipHeight - tx.block_height + 1
+            : 0;
           txs.push({
             txid: tx.tx_hash,
             amount: received / 1e8,
-            confirmations: tx.confirmations || 0,
-            from: tx.tx_input_n ? 'unknown' : 'unknown',
+            confirmations,
+            from: 'unknown',
           });
         }
       }
@@ -53,30 +62,38 @@ const CHAINS = {
     apiUrl: (addr) => `https://api.etherscan.io/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.ETHERSCAN_API_KEY || 'YourApiKeyToken'}`,
     decimals: 18,
     confirmationsNeeded: 12,
-    extractTx: (data) => {
+    extractTx: (data, ctx) => {
       if (data.status !== '1' || !data.result) return [];
-      return data.result.map((tx) => ({
-        txid: tx.hash,
-        amount: parseFloat(tx.value) / 1e18,
-        confirmations: parseInt(tx.confirmations || 0),
-        from: tx.from,
-      })).filter((tx) => tx.amount > 0);
+      const ours = (ctx.address || '').toLowerCase();
+      return data.result
+        .filter((tx) => (tx.to || '').toLowerCase() === ours)
+        .map((tx) => ({
+          txid: tx.hash,
+          amount: parseFloat(tx.value) / 1e18,
+          confirmations: parseInt(tx.confirmations || 0),
+          from: tx.from,
+        }))
+        .filter((tx) => tx.amount > 0);
     },
   },
   LTC: {
     addressEnv: 'CRYPTO_LTC_ADDRESS',
     apiUrl: (addr) => `https://api.blockcypher.com/v1/ltc/main/addrs/${addr}?unspentOnly=false&limit=50`,
+    tipUrl: 'https://api.blockcypher.com/v1/ltc/main',
     decimals: 8,
     confirmationsNeeded: 3,
-    extractTx: (data) => {
+    extractTx: (data, ctx) => {
       const txs = [];
       for (const tx of (data.txrefs || [])) {
-        const received = tx.tx_output_n > 0 ? tx.value : 0;
+        const received = tx.tx_output_n >= 0 ? tx.value : 0;
         if (received > 0) {
+          const confirmations = tx.block_height && ctx.tipHeight
+            ? ctx.tipHeight - tx.block_height + 1
+            : 0;
           txs.push({
             txid: tx.tx_hash,
             amount: received / 1e8,
-            confirmations: tx.confirmations || 0,
+            confirmations,
             from: 'unknown',
           });
         }
@@ -90,10 +107,10 @@ const CHAINS = {
     apiUrl: (addr) => `https://api.trongrid.io/v1/accounts/${addr}/transactions/trc20?limit=50&only_confirmed=true`,
     decimals: 6,
     confirmationsNeeded: 20,
-    extractTx: (data) => {
+    extractTx: (data, ctx) => {
       const USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
       const txs = [];
-      const ourAddress = process.env.CRYPTO_USDT_TRC20_ADDRESS;
+      const ourAddress = ctx.address;
       for (const tx of (data.data || [])) {
         const contract = tx.token_info?.address || tx.contract_address;
         const to = tx.to;
@@ -117,14 +134,18 @@ const CHAINS = {
     apiUrl: (addr) => `https://api.bscscan.com/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.BSCSCAN_API_KEY || 'YourApiKeyToken'}`,
     decimals: 18,
     confirmationsNeeded: 15,
-    extractTx: (data) => {
+    extractTx: (data, ctx) => {
       if (data.status !== '1' || !data.result) return [];
-      return data.result.map((tx) => ({
-        txid: tx.hash,
-        amount: parseFloat(tx.value) / 1e18,
-        confirmations: parseInt(tx.confirmations || 0),
-        from: tx.from,
-      })).filter((tx) => tx.amount > 0);
+      const ours = (ctx.address || '').toLowerCase();
+      return data.result
+        .filter((tx) => (tx.to || '').toLowerCase() === ours)
+        .map((tx) => ({
+          txid: tx.hash,
+          amount: parseFloat(tx.value) / 1e18,
+          confirmations: parseInt(tx.confirmations || 0),
+          from: tx.from,
+        }))
+        .filter((tx) => tx.amount > 0);
     },
   },
   MATIC: {
@@ -132,14 +153,18 @@ const CHAINS = {
     apiUrl: (addr) => `https://api.polygonscan.com/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.POLYGONSCAN_API_KEY || 'YourApiKeyToken'}`,
     decimals: 18,
     confirmationsNeeded: 50,
-    extractTx: (data) => {
+    extractTx: (data, ctx) => {
       if (data.status !== '1' || !data.result) return [];
-      return data.result.map((tx) => ({
-        txid: tx.hash,
-        amount: parseFloat(tx.value) / 1e18,
-        confirmations: parseInt(tx.confirmations || 0),
-        from: tx.from,
-      })).filter((tx) => tx.amount > 0);
+      const ours = (ctx.address || '').toLowerCase();
+      return data.result
+        .filter((tx) => (tx.to || '').toLowerCase() === ours)
+        .map((tx) => ({
+          txid: tx.hash,
+          amount: parseFloat(tx.value) / 1e18,
+          confirmations: parseInt(tx.confirmations || 0),
+          from: tx.from,
+        }))
+        .filter((tx) => tx.amount > 0);
     },
   },
 };
@@ -171,7 +196,10 @@ class CryptoMonitor {
     this.cleanupInterval = null;
   }
 
-  // Expire pending deposits older than 24 hours
+  // Expire pending AUTO-CRYPTO deposits older than 24 hours.
+  // Only touches deposits that carry metadata.chain (created by /api/crypto/create).
+  // Manual deposit requests and NOWPayments deposits share type 'deposit_pending'
+  // but have no metadata.chain — they must NOT be auto-expired (admin reviews them).
   async cleanupExpired() {
     try {
       const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000); // 24 hours ago
@@ -179,6 +207,7 @@ class CryptoMonitor {
         {
           type: 'deposit_pending',
           status: 'pending',
+          'metadata.chain': { $exists: true },
           created_at: { $lt: cutoff },
         },
         {
@@ -218,24 +247,47 @@ class CryptoMonitor {
     const address = process.env[cfg.addressEnv];
     const url = cfg.apiUrl(address);
 
+    // For UTXO chains (BTC/LTC) fetch the tip height so extractTx can
+    // compute real confirmation counts from block_height.
+    let tipHeight = null;
+    if (cfg.tipUrl) {
+      try {
+        const { data: tip } = await axios.get(cfg.tipUrl, { timeout: 15000 });
+        tipHeight = tip.latest_block?.height || tip.height || null;
+      } catch (e) {
+        logger.warn(`Tip height fetch failed for ${chain}: ${e.message}`);
+      }
+    }
+
     const { data } = await axios.get(url, { timeout: 15000 });
-    const txs = cfg.extractTx(data);
+    const txs = cfg.extractTx(data, { address, tipHeight });
 
     for (const tx of txs) {
       if (this.seenTxids.has(tx.txid)) continue;
-      this.seenTxids.add(tx.txid);
 
       // Find a pending deposit matching this amount (within tolerance)
       const pending = await this.findMatchingDeposit(chain, tx.amount, address);
-      if (!pending) continue;
+      if (!pending) {
+        // No deposit expects this payment — skip permanently (amounts are
+        // unique per deposit, so it can never match a future one).
+        this.seenTxids.add(tx.txid);
+        continue;
+      }
 
-      // Check confirmations
+      // Check confirmations — do NOT mark seen yet, or the tx would be
+      // skipped forever once it confirms.
       if (tx.confirmations < cfg.confirmationsNeeded) {
         logger.info(`Crypto tx ${tx.txid} on ${chain}: ${tx.amount} — waiting for confirmations (${tx.confirmations}/${cfg.confirmationsNeeded})`);
         continue;
       }
 
       await this.creditDeposit(pending, tx, chain);
+      this.seenTxids.add(tx.txid);
+      // Cap the set — it grows forever otherwise (memory leak on busy chains)
+      if (this.seenTxids.size > 10000) {
+        const first = this.seenTxids.values().next().value;
+        this.seenTxids.delete(first);
+      }
     }
 
     // Also check user-submitted txids that might not match by amount
@@ -309,21 +361,34 @@ class CryptoMonitor {
   }
 
   async creditDeposit(transaction, cryptoTx, chain) {
-    // Mark transaction as completed
-    transaction.status = 'completed';
-    transaction.completed_at = new Date();
-    transaction.description += ` | crypto_tx:${cryptoTx.txid} chain:${chain}`;
-    await transaction.save();
+    // Atomically claim the deposit — the match query returns lean objects,
+    // and this prevents double-crediting from concurrent polls or an
+    // admin manually confirming at the same time.
+    const claimed = await Transaction.findOneAndUpdate(
+      { _id: transaction._id, status: 'pending' },
+      {
+        $set: {
+          status: 'completed',
+          completed_at: new Date(),
+          description: `${transaction.description || ''} | crypto_tx:${cryptoTx.txid} chain:${chain}`.trim(),
+        },
+      },
+      { new: true }
+    );
+    if (!claimed) return; // already credited/rejected/expired
 
-    // Credit user balance
-    const user = await User.findById(transaction.user_id);
+    // Credit user balance (atomic increment; round to cents)
+    const user = await User.findOneAndUpdate(
+      { _id: transaction.user_id },
+      [
+        { $set: { balance: { $round: [{ $add: ['$balance', transaction.amount] }, 2] } } },
+      ],
+      { new: true }
+    );
     if (!user) {
       logger.error(`Crypto payment: user ${transaction.user_id} not found for tx ${cryptoTx.txid}`);
       return;
     }
-
-    user.balance = parseFloat((user.balance + transaction.amount).toFixed(2));
-    await user.save();
 
     logger.info(`Crypto payment credited: user ${user.email} +$${transaction.amount} via ${chain} tx ${cryptoTx.txid}`);
   }

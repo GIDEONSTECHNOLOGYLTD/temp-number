@@ -328,6 +328,7 @@ async function refreshAccessToken() {
     const data = await res.json();
     localStorage.setItem('token', data.accessToken);
     localStorage.setItem('accessToken', data.accessToken);
+    if (data.refreshToken) localStorage.setItem('refreshToken', data.refreshToken);
     token = data.accessToken;
     return true;
   } catch {

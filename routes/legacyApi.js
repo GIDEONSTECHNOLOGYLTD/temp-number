@@ -6,6 +6,7 @@ const PhoneNumber = require('../models/PhoneNumber');
 const Transaction = require('../models/Transaction');
 const Service = require('../models/Service');
 const { getBestProvider } = require('../providers');
+const { getSellPrice } = require('../services/pricing');
 
 // ─── SMS-Activate / HeroSMS-compatible API ────────────────────────────────────
 // Lets the thousands of automation scripts orphaned by SMS-Activate's shutdown
@@ -58,7 +59,10 @@ router.get('/handler_api.php', async (req, res) => {
           out[countryId] = out[countryId] || {};
           for (const s of services) {
             const code = Object.keys(SERVICE_CODES).find(k => SERVICE_CODES[k] === s._id);
-            if (code) out[countryId][code] = { cost: s.price.toFixed(2), count: 1 };
+            if (code) {
+              const p = await getSellPrice(cc.toUpperCase(), s._id);
+              out[countryId][code] = { cost: (p ? p.sellPrice : s.price).toFixed(2), count: 1 };
+            }
           }
         }
         return res.json(out);
@@ -71,13 +75,18 @@ router.get('/handler_api.php', async (req, res) => {
         const service = await Service.findOne({ _id: serviceId, is_active: true }).lean();
         if (!service) return res.send('BAD_SERVICE');
 
+        // Dynamic pricing — same as web app. Falls back to static price only
+        // when 5sim pricing is unreachable (prevents selling below cost).
+        const pricing = await getSellPrice(countryId.toUpperCase(), serviceId);
+        const price = pricing ? pricing.sellPrice : service.price;
+
         const provider = await getBestProvider(false);
         if (!provider) return res.send('NO_NUMBERS');
 
         // Atomic balance deduction (prevents double-spend race)
         const freshUser = await User.findOneAndUpdate(
-          { _id: user._id, balance: { $gte: service.price } },
-          { $inc: { balance: -service.price } },
+          { _id: user._id, balance: { $gte: price } },
+          { $inc: { balance: -price } },
           { new: true }
         );
         if (!freshUser) return res.send('NO_BALANCE');
@@ -109,17 +118,17 @@ router.get('/handler_api.php', async (req, res) => {
           await Activation.create({
             _id: id, user_id: user._id, phone_number_id: phoneDoc._id,
             service_id: serviceId, expires_at: new Date(Date.now() + 15 * 60 * 1000),
-            provider: purchase.provider, provider_order_id: purchase.providerOrderId, price: service.price
+            provider: purchase.provider, provider_order_id: purchase.providerOrderId, price: price
           });
           await Transaction.create({
-            _id: uuidv4(), user_id: user._id, type: 'purchase', amount: -service.price,
+            _id: uuidv4(), user_id: user._id, type: 'purchase', amount: -price,
             description: `API purchase: ${serviceId} (${purchase.provider})`, status: 'completed'
           });
 
           return res.send(`ACCESS_NUMBER:${id}:${purchase.number.replace('+', '')}`);
         } catch (err) {
           // Refund on provider failure
-          await User.updateOne({ _id: user._id }, { $inc: { balance: service.price } });
+          await User.updateOne({ _id: user._id }, { $inc: { balance: price } });
           return res.send('NO_NUMBERS');
         }
       }
@@ -139,7 +148,13 @@ router.get('/handler_api.php', async (req, res) => {
         const s = String(req.query.status);
 
         if (s === '8' && ['smsRequested', 'retryRequested'].includes(activation.status)) {
-          if (!activation.refunded && activation.price > 0) {
+          // Atomic refund claim — prevents double-refund races
+          const claimed = await Activation.findOneAndUpdate(
+            { _id: activation._id, refunded: { $ne: true } },
+            { $set: { refunded: true } },
+            { new: true }
+          );
+          if (claimed && activation.price > 0) {
             await User.updateOne({ _id: user._id }, { $inc: { balance: activation.price } });
             await Transaction.create({
               _id: uuidv4(), user_id: user._id, type: 'refund', amount: activation.price,
@@ -147,7 +162,6 @@ router.get('/handler_api.php', async (req, res) => {
             });
           }
           activation.status = 'cancelled';
-          activation.refunded = true;
           await activation.save();
           if (activation.provider === 'fivesim' && activation.provider_order_id) {
             getBestProvider(false).then(p => p?.cancelOrder?.(activation.provider_order_id)).catch(() => {});

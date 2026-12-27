@@ -15,15 +15,26 @@ function getProvider() {
 // Same as getProvider but balance-aware. Pass allowTwilio=false to prevent
 // falling back to Twilio for user activations (Twilio numbers are often VoIP
 // and get rejected by WhatsApp/Telegram, causing losses).
+// Cache the 5sim balance check — it's called on every activation request and
+// would otherwise hammer the 5sim API (rate limits + latency). 60s is fresh
+// enough to notice a depleted balance quickly.
+let balanceCache = { usable: null, ts: 0 };
+const BALANCE_CACHE_TTL = 60 * 1000;
+
 async function getBestProvider(allowTwilio = true) {
   const fivesim = new FiveSimProvider();
   if (fivesim.configured) {
-    try {
-      const { balance } = await fivesim.getBalance();
-      if (balance > 0) return fivesim;
-    } catch (err) {
-      // 5SIM balance check failed — treat as unusable and fall through
+    let usable = balanceCache.usable;
+    if (usable === null || Date.now() - balanceCache.ts > BALANCE_CACHE_TTL) {
+      try {
+        const { balance } = await fivesim.getBalance();
+        usable = balance > 0;
+      } catch (err) {
+        usable = false;
+      }
+      balanceCache = { usable, ts: Date.now() };
     }
+    if (usable) return fivesim;
   }
   if (!allowTwilio) return null;
   const twilio = new TwilioProvider();

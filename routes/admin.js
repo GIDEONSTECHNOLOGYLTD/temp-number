@@ -11,10 +11,19 @@ const { getBestProvider, TwilioProvider } = require('../providers');
 
 const router = express.Router();
 
-function adminAuth(req, res, next) {
-  authenticateToken(req, res, () => {
-    if (!req.isAdmin) return res.status(403).json({ error: 'Admin access required' });
-    next();
+async function adminAuth(req, res, next) {
+  authenticateToken(req, res, async () => {
+    try {
+      // Check the DB, not just the JWT claim — a demoted/banned admin must
+      // lose access immediately, not when their 15-min token expires.
+      const user = await User.findById(req.userId).lean();
+      if (!user || !user.isAdmin || user.isBanned) {
+        return res.status(403).json({ error: 'Admin access required' });
+      }
+      next();
+    } catch (e) {
+      res.status(500).json({ error: 'Admin check failed' });
+    }
   });
 }
 
@@ -338,13 +347,23 @@ router.get('/crypto-pending', adminAuth, async (req, res) => {
 // Confirm a manual crypto deposit and credit the user
 router.post('/crypto-pending/:id/confirm', adminAuth, async (req, res) => {
   try {
-    const tx = await Transaction.findOne({ _id: req.params.id, type: { $in: ['crypto_manual_pending', 'deposit_pending'] }, status: 'pending' });
-    if (!tx) return res.status(404).json({ error: 'Pending deposit not found' });
+    // Atomically claim the deposit so the crypto monitor can't credit it
+    // concurrently (which would double-credit the user).
+    const tx = await Transaction.findOneAndUpdate(
+      { _id: req.params.id, type: { $in: ['crypto_manual_pending', 'deposit_pending'] }, status: 'pending' },
+      { $set: { status: 'completed' } },
+      { new: true }
+    );
+    if (!tx) return res.status(404).json({ error: 'Pending deposit not found or already processed' });
 
-    await User.updateOne({ _id: tx.user_id }, { $inc: { balance: tx.amount } });
-    tx.status = 'completed';
-    tx.description = tx.description.replace(' - txid:', ' confirmed - txid:');
-    await tx.save();
+    await User.updateOne(
+      { _id: tx.user_id },
+      [ { $set: { balance: { $round: [{ $add: ['$balance', tx.amount] }, 2] } } } ]
+    );
+    await Transaction.updateOne(
+      { _id: tx._id },
+      { $set: { description: (tx.description || '').replace(' - txid:', ' confirmed - txid:') } }
+    );
 
     res.json({ success: true, credited: tx.amount, user_id: tx.user_id });
   } catch (error) {

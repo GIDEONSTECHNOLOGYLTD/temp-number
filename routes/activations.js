@@ -363,22 +363,30 @@ router.post('/:activationId/cancel', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: `Cannot cancel an activation with status '${activation.status}'` });
     }
 
+    // Atomically claim the refund to prevent double-refund races
+    // (concurrent cancel + sweeper, or double-click).
     let refunded = 0;
-    if (!activation.refunded && activation.price > 0) {
-      await User.updateOne({ _id: userId }, { $inc: { balance: activation.price } });
-      await db.addTransaction({
-        id: uuidv4(),
-        user_id: userId,
-        type: 'refund',
-        amount: activation.price,
-        description: `Refund: activation cancelled (${activationId})`,
-        status: 'completed'
-      });
-      refunded = activation.price;
+    if (activation.price > 0) {
+      const claimed = await Activation.findOneAndUpdate(
+        { _id: activationId, user_id: userId, refunded: { $ne: true } },
+        { $set: { refunded: true } },
+        { new: true }
+      );
+      if (claimed) {
+        await User.updateOne({ _id: userId }, { $inc: { balance: activation.price } });
+        await db.addTransaction({
+          id: uuidv4(),
+          user_id: userId,
+          type: 'refund',
+          amount: activation.price,
+          description: `Refund: activation cancelled (${activationId})`,
+          status: 'completed'
+        });
+        refunded = activation.price;
+      }
     }
 
     activation.status = 'cancelled';
-    activation.refunded = true;
     await activation.save();
 
     // Cancel the upstream order so the provider stops reserving it
