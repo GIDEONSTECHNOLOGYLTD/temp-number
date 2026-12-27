@@ -6,24 +6,43 @@ const { authenticateToken } = require('./auth');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const { depositBonus } = require('../utils/pricing');
+const { verifyPaystackKey } = require('../services/paystack');
 
 const router = express.Router();
 
 // Which deposit methods are actually live — public, no auth.
-// The frontend uses this to show/hide payment options honestly.
-router.get('/methods', (req, res) => {
-  const paystackKey = process.env.PAYSTACK_SECRET_KEY;
-  const cardEnabled = !!(paystackKey && !paystackKey.includes('your-') && paystackKey.length > 10);
+// Card is only reported enabled when the Paystack key is a VERIFIED live
+// (sk_live_) key that Paystack's API accepts — never assumed.
+router.get('/methods', async (req, res) => {
+  const paystack = await verifyPaystackKey();
+  const cardEnabled = paystack.enabled === true;
   const cryptoEnabled = true; // self-custody crypto is always available
   res.json({
     crypto: cryptoEnabled,
     card: cardEnabled,
     cardProvider: cardEnabled ? 'paystack' : null,
+    cardStatus: cardEnabled ? 'live' : paystack.reason || 'unavailable',
     methods: [
       ...(cryptoEnabled ? [{ id: 'crypto', label: 'Cryptocurrency', enabled: true }] : []),
       ...(cardEnabled ? [{ id: 'card', label: 'Credit / Debit Card', enabled: true }] : []),
     ],
   });
+});
+
+// Block card init when the key isn't a verified live key — defense in depth
+// so a test/misconfigured key can never take real card payments.
+router.use('/paystack', async (req, res, next) => {
+  // Webhook stays reachable — its HMAC signature is the auth, and gating it
+  // could drop a legitimate charge.success during a transient API outage.
+  if (req.path === '/webhook') return next();
+  const paystack = await verifyPaystackKey();
+  if (!paystack.enabled) {
+    return res.status(503).json({
+      error: 'Card payments are not enabled. Please use cryptocurrency.',
+      reason: paystack.reason,
+    });
+  }
+  next();
 });
 
 // ── Paystack ──────────────────────────────────────────────────────────────────

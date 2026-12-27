@@ -20,6 +20,8 @@ const Transaction = require('../models/Transaction');
 const cryptoMonitor = require('../services/cryptoMonitor');
 const { getRate, getPrices } = require('../services/cryptoPrices');
 const { depositBonus } = require('../utils/pricing');
+const { buildPaymentUri } = require('../utils/paymentUri');
+const QRCode = require('qrcode');
 const winston = require('winston');
 
 const logger = winston.createLogger({
@@ -135,6 +137,16 @@ router.post('/create', authenticateToken, async (req, res) => {
       },
     });
 
+    // Payment deep-link + QR — scanning/opening prefills address AND amount
+    // in the user's wallet app (BIP-21 / EIP-681 / TRON schemes).
+    const paymentUri = buildPaymentUri(chain, address, cryptoAmountStr);
+    let qrDataUrl = null;
+    try {
+      qrDataUrl = await QRCode.toDataURL(paymentUri || address, {
+        width: 256, margin: 1, color: { dark: '#000000', light: '#ffffff' },
+      });
+    } catch (_) { /* QR is a convenience — never fail the deposit over it */ }
+
     res.json({
       transactionId: txId,
       chain,
@@ -146,6 +158,8 @@ router.post('/create', authenticateToken, async (req, res) => {
       cryptoCurrency: chain,
       exchangeRate: rate,
       exchangeRateSource: 'coingecko',
+      paymentUri,
+      qrDataUrl,
       status: 'pending',
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // matches cleanupExpired window
       instructions: `Send exactly ${cryptoAmountStr} ${chain} to the address above. Do not send from an exchange — use a personal wallet. The exact amount is critical for matching.`,
@@ -175,6 +189,9 @@ router.get('/status/:txId', authenticateToken, async (req, res) => {
       expectedCryptoAmount: tx.metadata?.expectedCryptoAmount,
       address: tx.metadata?.address,
       exchangeRate: tx.metadata?.exchangeRate,
+      confirmations: tx.metadata?.confirmations ?? null,
+      confirmationsRequired: tx.metadata?.confirmationsRequired ?? null,
+      seenTxid: tx.metadata?.seenTxid || null,
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch status' });

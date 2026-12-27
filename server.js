@@ -25,6 +25,7 @@ const cryptoRoutes = require('./routes/crypto');
 const cryptoMonitor = require('./services/cryptoMonitor');
 const adminRoutes = require('./routes/admin');
 const legacyApiRoutes = require('./routes/legacyApi');
+const aiRoutes = require('./routes/ai');
 const { startSweeper } = require('./services/lifecycle');
 const { startBot } = require('./services/telegramBot');
 
@@ -118,6 +119,7 @@ app.use('/api/webhooks', webhookRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/crypto', cryptoRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/ai', aiRoutes);
 app.use('/stubs', legacyApiRoutes);
 
 // App routes — never cache HTML pages so users always get the latest version

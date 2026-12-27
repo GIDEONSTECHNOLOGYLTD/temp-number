@@ -939,6 +939,15 @@
                                     <input type="text" id="cryptoAddress" class="form-input" readonly style="flex:1; font-size:13px;">
                                     <button type="button" class="nav-btn" style="padding: 10px 14px;" onclick="copyCryptoAddress()">Copy</button>
                                 </div>
+                                <div id="cryptoQrRow" style="display:none; align-items:center; gap:16px; margin-bottom:12px;">
+                                    <img id="cryptoQrImg" alt="Payment QR code" style="width:140px;height:140px;border-radius:10px;background:#fff;padding:6px;">
+                                    <div style="flex:1;">
+                                        <div style="font-size:12px;color:var(--gray-400);margin-bottom:8px;">Scan with your wallet app — address and amount are pre-filled.</div>
+                                        <a id="cryptoWalletLink" href="#" target="_blank" rel="noopener" class="nav-btn" style="display:inline-block;padding:10px 16px;text-decoration:none;">
+                                            <i class="fas fa-wallet" style="margin-right:6px;"></i>Open in wallet app
+                                        </a>
+                                    </div>
+                                </div>
                                 <div id="cryptoStatusBox" style="display:none; margin-top:12px; padding:12px; background: rgba(99,102,241,0.1); border-radius:8px;">
                                     <div style="display:flex; align-items:center; gap:8px;">
                                         <div class="loading-spinner" style="width:16px; height:16px;"></div>
@@ -987,6 +996,7 @@
 
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="/telegram-app.js?v=3"></script>
+    <script src="/ai-chat.js?v=1"></script>
     <script>
         let selectedMethod = 'crypto';
         let selectedAmount = 25;
@@ -1164,6 +1174,21 @@
                     document.getElementById('cryptoAddressBox').style.display = 'block';
                     document.getElementById('cryptoGenerateBox').style.display = 'none';
                     document.getElementById('cryptoStatusBox').style.display = 'block';
+                    // QR + wallet deep-link (prefills address AND amount)
+                    const qrRow = document.getElementById('cryptoQrRow');
+                    if (data.qrDataUrl) {
+                        document.getElementById('cryptoQrImg').src = data.qrDataUrl;
+                        qrRow.style.display = 'flex';
+                    } else {
+                        qrRow.style.display = 'none';
+                    }
+                    const walletLink = document.getElementById('cryptoWalletLink');
+                    if (data.paymentUri) {
+                        walletLink.href = data.paymentUri;
+                        walletLink.style.display = 'inline-block';
+                    } else {
+                        walletLink.style.display = 'none';
+                    }
                     document.getElementById('cryptoStatusBox').dataset.txId = data.transactionId;
                     document.getElementById('cryptoStatusText').textContent = 'Waiting for payment...';
                     pollCryptoStatus(data.transactionId);
@@ -1190,6 +1215,9 @@
                             clearInterval(interval);
                             document.getElementById('cryptoStatusText').textContent = 'Payment expired or failed.';
                             document.getElementById('cryptoStatusText').style.color = 'var(--danger)';
+                        } else if (data.confirmations != null && data.confirmationsRequired) {
+                            document.getElementById('cryptoStatusText').textContent =
+                                `Payment detected — confirming on-chain (${data.confirmations}/${data.confirmationsRequired} confirmations)`;
                         }
                     })
                     .catch(() => {});

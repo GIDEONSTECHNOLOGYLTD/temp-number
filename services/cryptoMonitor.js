@@ -278,6 +278,17 @@ class CryptoMonitor {
       // skipped forever once it confirms.
       if (tx.confirmations < cfg.confirmationsNeeded) {
         logger.info(`Crypto tx ${tx.txid} on ${chain}: ${tx.amount} — waiting for confirmations (${tx.confirmations}/${cfg.confirmationsNeeded})`);
+        // Surface progress to the user via /api/crypto/status
+        Transaction.updateOne(
+          { _id: pending._id, status: 'pending' },
+          {
+            $set: {
+              'metadata.seenTxid': tx.txid,
+              'metadata.confirmations': tx.confirmations,
+              'metadata.confirmationsRequired': cfg.confirmationsNeeded,
+            },
+          }
+        ).catch(() => {});
         continue;
       }
 
