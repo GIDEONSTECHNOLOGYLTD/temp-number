@@ -7,14 +7,20 @@ const { isoTo5sim } = require('../utils/countries');
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 const priceCache = new Map(); // key: `${country}/${service}` → { price, qty, ts }
 
-const MARGIN_PERCENT = 0.35; // 35% markup
+// Tiered margin: cheap countries are already protected by the $2 sell floor,
+// so the percentage only binds on expensive markets — charge a bit more there
+// where buyers expect premium pricing and absolute profit per sale is higher.
+const MARGIN_PERCENT = 0.4;  // 40% markup
+const PREMIUM_COST_THRESHOLD = 2.0; // cost ≥ $2 → premium market
+const PREMIUM_MARGIN_PERCENT = 0.45; // 45% on expensive countries
 const MIN_MARGIN = 0.15;     // minimum $0.15 profit per activation
 // Hard floor on sell price — guarantees a minimum revenue per activation
 // even on the cheapest countries. Override with MIN_ACTIVATION_PRICE_USD.
 const MIN_SELL_PRICE = parseFloat(process.env.MIN_ACTIVATION_PRICE_USD || '2.00') || 2.00;
 
 function marginFor(cost) {
-  return Math.max(cost * MARGIN_PERCENT, MIN_MARGIN);
+  const pct = cost >= PREMIUM_COST_THRESHOLD ? PREMIUM_MARGIN_PERCENT : MARGIN_PERCENT;
+  return Math.max(cost * pct, MIN_MARGIN);
 }
 
 async function getFiveSimPrice(countryIso, serviceId) {
