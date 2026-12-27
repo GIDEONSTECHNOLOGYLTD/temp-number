@@ -197,6 +197,30 @@ class TempNumberApp {
         }
     }
 
+    // High-demand markets pinned on top so mobile users don't scroll 150+ cards.
+    // Filtered against the live country list at render time.
+    static POPULAR_CODES = new Set([
+        'us', 'gb', 'de', 'fr', 'nl', 'es', 'it', 'pl', 'se', 'no', 'dk', 'fi',
+        'be', 'at', 'ie', 'pt', 'ch', 'ca', 'au', 'za', 'ng', 'ke', 'gh', 'eg',
+        'in', 'pk', 'bd', 'ph', 'id', 'vn', 'th', 'my', 'hk', 'tw', 'jp', 'kr',
+        'br', 'mx', 'ar', 'co', 'sa', 'ae', 'tr', 'il', 'ru', 'cn',
+    ]);
+
+    countryCardHtml(country, extraClass = '') {
+        return `
+            <div class="country-card ${extraClass}" data-country="${country.code}" onclick="app.selectCountry('${country.code}')">
+                <img src="https://flagcdn.com/w80/${country.code}.png"
+                     alt="${country.name}"
+                     class="country-flag"
+                     loading="lazy"
+                     onerror="this.style.display='none'">
+                <div class="country-info">
+                    <div class="country-name">${country.name}</div>
+                    <div class="country-price"><span>On-demand</span> numbers</div>
+                </div>
+            </div>`;
+    }
+
     renderCountries(filter = '') {
         const grid = document.getElementById('countryGrid');
         if (!grid) return;
@@ -218,18 +242,44 @@ class TempNumberApp {
             return;
         }
 
-        grid.innerHTML = filtered.map(country => `
-            <div class="country-card" data-country="${country.code}" onclick="app.selectCountry('${country.code}')">
-                <img src="https://flagcdn.com/w80/${country.code}.png"
-                     alt="${country.name}"
-                     class="country-flag"
-                     onerror="this.style.display='none'">
-                <div class="country-info">
-                    <div class="country-name">${country.name}</div>
-                    <div class="country-price"><span>On-demand</span> numbers</div>
-                </div>
-            </div>
-        `).join('');
+        // Search mode: flat filtered list (user knows what they want)
+        if (q) {
+            grid.innerHTML = filtered.map(c => this.countryCardHtml(c)).join('');
+            return;
+        }
+
+        // Browse mode: Popular pinned on top, rest collapsed behind a toggle —
+        // keeps the grid short on phones while every country stays one tap away.
+        const popular = filtered.filter(c => TempNumberApp.POPULAR_CODES.has(c.code));
+        const rest = filtered.filter(c => !TempNumberApp.POPULAR_CODES.has(c.code));
+
+        grid.innerHTML = `
+            ${popular.length ? `
+                <div class="cg-label"><i class="fas fa-star" style="color:var(--warning);margin-right:6px"></i>Popular destinations</div>
+                ${popular.map(c => this.countryCardHtml(c, 'popular')).join('')}
+            ` : ''}
+            <div class="cg-label" id="cgAllLabel" style="display:none"><i class="fas fa-globe" style="margin-right:6px"></i>All countries</div>
+            ${rest.map(c => this.countryCardHtml(c, 'cg-rest')).join('')}
+            ${rest.length ? `
+                <button type="button" class="cg-toggle" id="cgToggle" onclick="app.toggleAllCountries()">
+                    Show all ${rest.length} countries <i class="fas fa-chevron-down"></i>
+                </button>
+            ` : ''}
+        `;
+    }
+
+    toggleAllCountries() {
+        const grid = document.getElementById('countryGrid');
+        if (!grid) return;
+        const open = grid.classList.toggle('show-all');
+        const btn = document.getElementById('cgToggle');
+        const label = document.getElementById('cgAllLabel');
+        if (btn) {
+            btn.innerHTML = open
+                ? 'Show less <i class="fas fa-chevron-up"></i>'
+                : `Show all ${grid.querySelectorAll('.cg-rest').length} countries <i class="fas fa-chevron-down"></i>`;
+        }
+        if (label) label.style.display = open ? '' : 'none';
     }
 
     filterCountries(query) {
@@ -355,14 +405,18 @@ class TempNumberApp {
 
         this.selectedCountry = countryCode;
 
-        // Get dynamic price from API (5sim real cost + margin)
+        // Get dynamic price + stock from API (provider cost + margin)
         let price = '$0.50'; // Default fallback
+        let inStock = true;
         if (this.selectedService && this.selectedService !== 'voice') {
             try {
                 const res = await fetch(`/api/services/${this.selectedService}/countries/${countryCode}`);
                 if (res.ok) {
                     const data = await res.json();
                     price = `$${data.price.toFixed(2)}`;
+                    inStock = data.available !== false;
+                } else if (res.status === 404) {
+                    inStock = false;
                 }
             } catch (e) {
                 // Fallback to static price
@@ -372,13 +426,14 @@ class TempNumberApp {
         } else if (this.selectedService === 'voice') {
             price = '$1.50'; // Voice call pricing
         }
-        
+
         const numberList = document.getElementById('numberList');
         if (!numberList) return;
 
         // Numbers are assigned instantly by the provider on activation —
-        // no need to pick from a list.
-        numberList.innerHTML = `
+        // no need to pick from a list. When the provider shows zero stock,
+        // say so instead of letting the user pay for a failed purchase.
+        numberList.innerHTML = inStock ? `
             <div class="number-card" onclick="app.selectNumber('', '${country.name}', '${price}')">
                 <div class="number-icon">
                     <i class="fas fa-bolt"></i>
@@ -388,6 +443,17 @@ class TempNumberApp {
                     <div class="number-meta">${country.name} &middot; ${price} &middot; Auto-refund if no SMS arrives</div>
                 </div>
                 <div class="number-action">Activate</div>
+            </div>
+        ` : `
+            <div class="number-card" style="opacity:.6;cursor:default">
+                <div class="number-icon" style="background:rgba(239,68,68,.15);color:var(--danger,#ef4444)">
+                    <i class="fas fa-ban"></i>
+                </div>
+                <div class="number-info">
+                    <div class="number-display">Out of Stock</div>
+                    <div class="number-meta">${country.name} &middot; temporarily unavailable — try another country</div>
+                </div>
+                <div class="number-action" style="background:rgba(255,255,255,.06);color:var(--gray-400)">Unavailable</div>
             </div>
         `;
 

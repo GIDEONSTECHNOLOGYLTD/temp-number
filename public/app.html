@@ -433,6 +433,47 @@
             gap: 16px;
         }
 
+        .cg-label {
+            grid-column: 1 / -1;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--gray-400);
+            padding: 10px 4px 2px;
+        }
+
+        .country-card.popular {
+            border-color: rgba(245, 158, 11, 0.25);
+        }
+
+        .country-card.cg-rest {
+            display: none;
+        }
+
+        .country-grid.show-all .country-card.cg-rest {
+            display: flex;
+        }
+
+        .cg-toggle {
+            grid-column: 1 / -1;
+            padding: 14px;
+            background: rgba(255,255,255,0.04);
+            border: 1px dashed rgba(255,255,255,0.15);
+            border-radius: var(--radius-lg);
+            color: var(--primary-light);
+            font-size: 14px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .cg-toggle:hover {
+            border-color: var(--primary);
+            background: rgba(99,102,241,0.08);
+        }
+
         .country-search {
             position: relative;
             margin-top: 16px;

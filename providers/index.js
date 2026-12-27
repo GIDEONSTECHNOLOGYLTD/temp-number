@@ -75,7 +75,9 @@ async function getBestProvider(allowTwilio = true) {
 // Instantiate a provider by the name stored on an Activation doc.
 function providerByName(name) {
   switch (name) {
-    case 'fivesim': return new FiveSimProvider();
+    case 'fivesim':
+    case '5sim': // legacy docs stored the display name before the fix
+      return new FiveSimProvider();
     case 'smsactivate': return new SmsActivateProvider();
     case 'twilio': return new TwilioProvider();
     default: return null;

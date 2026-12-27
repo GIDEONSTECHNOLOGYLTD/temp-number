@@ -50,7 +50,7 @@ async function sweepExpired(io, logger) {
       // Race guard: an SMS may have arrived between expires_at and this sweep.
       // Check the provider order first — if the code already landed, deliver
       // it instead of refunding (otherwise we'd pay the provider AND refund).
-      if (['fivesim', 'smsactivate'].includes(activation.provider) && activation.provider_order_id) {
+      if (['fivesim', '5sim', 'smsactivate'].includes(activation.provider) && activation.provider_order_id) {
         const { providerByName } = require('../providers');
         const provider = providerByName(activation.provider);
         if (provider && provider.configured) {
@@ -109,7 +109,7 @@ async function pollProviderOrders(io, logger) {
   const { providerByName } = require('../providers');
 
   const active = await Activation.find({
-    provider: { $in: ['fivesim', 'smsactivate'] },
+    provider: { $in: ['fivesim', '5sim', 'smsactivate'] },
     status: { $in: ['smsRequested', 'retryRequested'] },
     expires_at: { $gt: new Date() }
   });

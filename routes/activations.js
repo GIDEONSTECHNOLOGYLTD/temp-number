@@ -59,6 +59,13 @@ router.post('/', authenticateToken, [
     // We try each in turn so a country 5sim doesn't carry (e.g. Russia,
     // China) or a temporary 5sim outage doesn't block the sale.
     const providers = await getProviders(false);
+    // Purchase from the same provider that priced this activation first —
+    // quoting provider A's cost then buying from provider B can invert the
+    // margin. Remaining providers stay as fallback for stock/outage races.
+    if (pricing && pricing.provider) {
+      providers.sort((a, b) =>
+        (a.name === pricing.provider ? -1 : 0) - (b.name === pricing.provider ? -1 : 0));
+    }
     // Simulation mode (fake SMS) must be explicitly enabled — never infer it
     // from NODE_ENV, since a missing/misconfigured NODE_ENV on a deployed
     // instance would sell fake activations for real money.

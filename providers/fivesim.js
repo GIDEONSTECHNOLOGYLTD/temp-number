@@ -15,7 +15,9 @@ class FiveSimProvider {
     this.apiKey = process.env.FIVESIM_API_KEY;
     this.restBaseUrl = 'https://5sim.net/v1';
     this.api1BaseUrl = 'https://api1.5sim.net/stubs/handler_api.php';
-    this.name = '5sim';
+    // Stored on Activation.provider — must match providerByName() keys and
+    // the lifecycle poller's provider list ('fivesim', not '5sim').
+    this.name = 'fivesim';
     this.numberCostUsd = 0.02; // varies by country/product; ~$0.014–0.10 typical
     this.smsCostUsd = 0;       // code included in activation price
     this.maxPoolSize = Infinity;

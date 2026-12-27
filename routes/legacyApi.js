@@ -87,6 +87,12 @@ router.get('/handler_api.php', async (req, res) => {
         const price = pricing.sellPrice;
 
         const providers = await getProviders(false);
+        // Buy from the provider that priced this activation first — keeps the
+        // quoted margin honest when providers differ in cost.
+        if (pricing && pricing.provider) {
+          providers.sort((a, b) =>
+            (a.name === pricing.provider ? -1 : 0) - (b.name === pricing.provider ? -1 : 0));
+        }
         if (providers.length === 0) return res.send('NO_NUMBERS');
 
         // Atomic balance deduction (prevents double-spend race)

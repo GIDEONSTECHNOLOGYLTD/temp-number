@@ -43,23 +43,37 @@ async function getFiveSimPrice(countryIso, serviceId) {
   }
 }
 
-async function getProviderCost(countryIso, serviceId) {
-  // 1) 5sim (primary — cheapest)
-  const fiveSim = await getFiveSimPrice(countryIso, serviceId);
-  if (fiveSim.price) return { ...fiveSim, provider: 'fivesim' };
-
-  // 2) SMS-Activate fallback — covers countries 5sim doesn't carry
-  //    (Russia, China, etc.) and acts as a price ceiling check.
+async function smsActivateCost(countryIso, serviceId) {
   try {
     const SmsActivateProvider = require('../providers/smsactivate');
     const sa = new SmsActivateProvider();
     if (sa.configured) {
       const p = await sa.getPrice(countryIso, serviceId);
-      if (p && p.price) return { price: p.price, qty: p.qty, provider: 'smsactivate' };
+      if (p && p.price) return p;
     }
-  } catch (_) { /* SMS-Activate unreachable — 5sim price stands */ }
+  } catch (_) { /* SMS-Activate unreachable */ }
+  return null;
+}
 
-  return fiveSim; // { price: null, qty: 0 }
+async function getProviderCost(countryIso, serviceId) {
+  // Fetch both providers in parallel — pick the cheapest IN-STOCK option.
+  // 5sim is primary (usually cheapest); SMS-Activate covers countries 5sim
+  // doesn't carry AND acts as fallback when 5sim shows zero stock.
+  const [fiveSim, sa] = await Promise.all([
+    getFiveSimPrice(countryIso, serviceId),
+    smsActivateCost(countryIso, serviceId),
+  ]);
+
+  const options = [];
+  if (fiveSim.price) options.push({ ...fiveSim, provider: 'fivesim' });
+  if (sa) options.push({ ...sa, provider: 'smsactivate' });
+  if (!options.length) return fiveSim; // { price: null, qty: 0 }
+
+  // In-stock beats out-of-stock; among stocked options, cheapest wins.
+  const stocked = options.filter(o => (o.qty || 0) > 0);
+  const pool = stocked.length ? stocked : options;
+  pool.sort((a, b) => a.price - b.price);
+  return pool[0];
 }
 
 // Get our sell price for a service in a country
