@@ -1058,6 +1058,50 @@
             return localStorage.getItem('token');
         }
 
+        async function refreshAccessToken() {
+            const refreshToken = localStorage.getItem('refreshToken');
+            if (!refreshToken) return false;
+            try {
+                const res = await fetch('/api/auth/refresh', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ refreshToken })
+                });
+                if (!res.ok) return false;
+                const data = await res.json();
+                localStorage.setItem('token', data.accessToken);
+                localStorage.setItem('accessToken', data.accessToken);
+                return true;
+            } catch {
+                return false;
+            }
+        }
+
+        async function fetchWithAuth(url, options = {}) {
+            let token = getToken();
+            if (!token) { window.location.href = '/app/create-account'; return null; }
+
+            options.headers = { ...options.headers, 'Authorization': `Bearer ${token}` };
+            let response = await fetch(url, options);
+
+            if (response.status === 401) {
+                const refreshed = await refreshAccessToken();
+                if (refreshed) {
+                    token = getToken();
+                    options.headers['Authorization'] = `Bearer ${token}`;
+                    response = await fetch(url, options);
+                } else {
+                    localStorage.removeItem('token');
+                    localStorage.removeItem('accessToken');
+                    localStorage.removeItem('refreshToken');
+                    localStorage.removeItem('user');
+                    window.location.href = '/app/create-account';
+                    return null;
+                }
+            }
+            return response;
+        }
+
         function generateCryptoAddress() {
             const token = getToken();
             if (!token) { window.location.href = '/app/create-account'; return; }
@@ -1065,14 +1109,15 @@
             if (amount < 5) { showToast('Minimum deposit is $5', 'error'); return; }
             const chain = cryptoChainMap[selectedCrypto] || 'BTC';
             document.getElementById('loadingOverlay').classList.add('active');
-            fetch('/api/crypto/create', {
+            fetchWithAuth('/api/crypto/create', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ amount, chain })
             })
-                .then(r => r.json())
+                .then(r => r ? r.json() : null)
                 .then(data => {
                     document.getElementById('loadingOverlay').classList.remove('active');
+                    if (!data) return;
                     if (data.error) { showToast(data.error, 'error'); return; }
                     document.getElementById('cryptoAddress').value = data.address;
                     document.getElementById('cryptoAmount').textContent = data.cryptoAmount;
@@ -1091,11 +1136,11 @@
         }
 
         function pollCryptoStatus(txId) {
-            const token = getToken();
             const interval = setInterval(() => {
-                fetch(`/api/crypto/status/${txId}`, { headers: { 'Authorization': `Bearer ${token}` } })
-                    .then(r => r.json())
+                fetchWithAuth(`/api/crypto/status/${txId}`)
+                    .then(r => r ? r.json() : null)
                     .then(data => {
+                        if (!data) return;
                         if (data.status === 'completed') {
                             clearInterval(interval);
                             document.getElementById('cryptoStatusText').textContent = 'Payment confirmed! Balance credited.';

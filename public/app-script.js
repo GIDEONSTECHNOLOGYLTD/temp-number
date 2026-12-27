@@ -23,6 +23,41 @@ class TempNumberApp {
         this.loadApiKey();
     }
 
+    // Global fetch wrapper — auto-refreshes token on 401
+    async fetchWithAuth(url, options = {}) {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            window.location.href = '/app/create-account';
+            return null;
+        }
+
+        options.headers = {
+            ...options.headers,
+            'Authorization': `Bearer ${token}`
+        };
+
+        let response = await fetch(url, options);
+
+        if (response.status === 401) {
+            const refreshed = await this.refreshAccessToken();
+            if (refreshed) {
+                const newToken = localStorage.getItem('token');
+                options.headers['Authorization'] = `Bearer ${newToken}`;
+                response = await fetch(url, options);
+            } else {
+                // Refresh failed — clear session and redirect
+                localStorage.removeItem('token');
+                localStorage.removeItem('accessToken');
+                localStorage.removeItem('refreshToken');
+                localStorage.removeItem('user');
+                window.location.href = '/app/create-account';
+                return null;
+            }
+        }
+
+        return response;
+    }
+
     // Success-rate badges on service cards (public transparency, like 5sim's stats page)
     async loadStats() {
         try {
@@ -47,8 +82,8 @@ class TempNumberApp {
         const token = localStorage.getItem('token');
         if (!token) return;
         try {
-            const res = await fetch('/api/user/profile', { headers: { 'Authorization': `Bearer ${token}` } });
-            if (res.ok) {
+            const res = await this.fetchWithAuth('/api/user/profile');
+            if (res && res.ok) {
                 const user = await res.json();
                 el.textContent = user.apiKey || 'Unavailable';
             }
@@ -60,10 +95,8 @@ class TempNumberApp {
         const token = localStorage.getItem('token');
         if (!token) return;
         try {
-            const res = await fetch('/api/activations', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            if (!res.ok) return;
+            const res = await this.fetchWithAuth('/api/activations');
+            if (!res || !res.ok) return;
             const list = await res.json();
             this.renderHistory(list);
 
@@ -280,36 +313,8 @@ class TempNumberApp {
 
     async loadBalance() {
         try {
-            let token = localStorage.getItem('token');
-            if (!token) {
-                window.location.href = '/app/create-account';
-                return;
-            }
-
-            let response = await fetch('/api/user/balance', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            if (response.status === 401) {
-                // Access token expired — try refreshing before giving up
-                const refreshed = await this.refreshAccessToken();
-                if (refreshed) {
-                    token = localStorage.getItem('token');
-                    response = await fetch('/api/user/balance', {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
-                }
-            }
-
-            if (response.status === 401) {
-                localStorage.removeItem('token');
-                localStorage.removeItem('accessToken');
-                localStorage.removeItem('refreshToken');
-                localStorage.removeItem('user');
-                window.location.href = '/app/create-account';
-                return;
-            }
-
+            const response = await this.fetchWithAuth('/api/user/balance');
+            if (!response || !response.ok) return;
             const data = await response.json();
             document.querySelector('.balance-amount').textContent = `$${data.balance.toFixed(2)}`;
         } catch (error) {
@@ -396,19 +401,12 @@ class TempNumberApp {
         this.showLoading();
 
         try {
-            const token = localStorage.getItem('token');
-            if (!token) {
-                window.location.href = '/app/create-account';
-                return;
-            }
-
             const countryCode = this.countries.find(c => c.name === country)?.code || 'us';
 
-            const response = await fetch('/api/activations', {
+            const response = await this.fetchWithAuth('/api/activations', {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
+                    'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
                     serviceId: this.selectedService,
@@ -417,6 +415,7 @@ class TempNumberApp {
                 })
             });
 
+            if (!response) return; // fetchWithAuth already redirected
             const data = await response.json();
 
             if (!response.ok) {
@@ -493,11 +492,8 @@ class TempNumberApp {
     async pollActivationStatus() {
         if (!this.currentActivation) { this.stopStatusPolling(); return; }
         try {
-            const token = localStorage.getItem('token');
-            const res = await fetch(`/api/activations/${this.currentActivation.id}`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            if (!res.ok) return;
+            const res = await this.fetchWithAuth(`/api/activations/${this.currentActivation.id}`);
+            if (!res || !res.ok) return;
             const a = await res.json();
 
             if (a.status === 'smsReceived') {
@@ -641,10 +637,10 @@ async function cancelActivation() {
     document.getElementById('numberSection').style.display = 'block';
 
     try {
-        const res = await fetch(`/api/activations/${activationId}/cancel`, {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${token}` }
+        const res = await app.fetchWithAuth(`/api/activations/${activationId}/cancel`, {
+            method: 'POST'
         });
+        if (!res) return;
         const data = await res.json();
         if (res.ok) {
             if (data.refunded > 0) {

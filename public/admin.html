@@ -315,11 +315,42 @@ let token = localStorage.getItem('accessToken') || localStorage.getItem('token')
 
 if (!token) { window.location.href = '/app/create-account'; }
 
+async function refreshAccessToken() {
+  const refreshToken = localStorage.getItem('refreshToken');
+  if (!refreshToken) return false;
+  try {
+    const res = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken })
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    localStorage.setItem('token', data.accessToken);
+    localStorage.setItem('accessToken', data.accessToken);
+    token = data.accessToken;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function apiFetch(path, options = {}) {
-  const res = await fetch(path, {
+  let res = await fetch(path, {
     ...options,
     headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) }
   });
+
+  if (res.status === 401) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      res = await fetch(path, {
+        ...options,
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) }
+      });
+    }
+  }
+
   if (res.status === 401 || res.status === 403) { window.location.href = '/'; return null; }
   return res.json();
 }
