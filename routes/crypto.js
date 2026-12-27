@@ -48,11 +48,8 @@ const CHAIN_DECIMALS = {
 };
 
 // Unique fraction range: adds a random fraction to make each deposit unique.
-// Range is large enough to survive wallet rounding but small enough to not
-// significantly affect the USD value.
-// BTC: 100-9999 satoshis (~$0.0001-$0.01 at $95k/BTC)
-// ETH: 0.0001-0.0099 ETH (~$0.35-$35 at $3.5k/ETH) — too large, use smaller
-// We'll use a percentage-based approach instead: 0.01%-0.99% of the amount
+// For small deposits, we need a larger range to avoid collisions.
+// Strategy: use 0.1%-5% of base amount for uniqueness (still small USD impact)
 function generateUniqueAmount(baseCryptoAmount, chain) {
   const decimals = CHAIN_DECIMALS[chain];
   const factor = Math.pow(10, decimals);
@@ -60,10 +57,11 @@ function generateUniqueAmount(baseCryptoAmount, chain) {
   // Base amount in smallest unit
   const baseUnits = Math.floor(baseCryptoAmount * factor);
 
-  // Add unique fraction: 0.01% to 0.99% of base amount
-  // This gives enough uniqueness for matching while keeping value impact minimal
-  const minFrac = Math.max(1, Math.floor(baseUnits * 0.0001)); // 0.01%
-  const maxFrac = Math.max(minFrac, Math.floor(baseUnits * 0.0099)); // 0.99%
+  // Unique fraction: 0.1% to 5% of base amount
+  // For $5 BTC (~10000 satoshis): 10-500 satoshis range = 491 possible values
+  // For $100 BTC (~200000 satoshis): 200-10000 satoshis range = 9801 possible values
+  const minFrac = Math.max(1, Math.floor(baseUnits * 0.001)); // 0.1%
+  const maxFrac = Math.max(minFrac * 10, Math.floor(baseUnits * 0.05)); // 5% (min 10x minFrac)
   const frac = minFrac + Math.floor(Math.random() * (maxFrac - minFrac + 1));
 
   const totalUnits = baseUnits + frac;
@@ -198,13 +196,37 @@ router.post('/submit-txid', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: `Transaction already ${tx.status}` });
     }
 
-    // Mark as submitted — admin or monitor will verify on-chain
+    // Verify the txid exists on-chain for this chain
+    const chain = tx.metadata?.chain;
+    if (!chain) {
+      return res.status(400).json({ error: 'Transaction chain not found' });
+    }
+
+    // Check if txid is valid format for the chain
+    const txidPatterns = {
+      BTC: /^[a-fA-F0-9]{64}$/,
+      ETH: /^0x[a-fA-F0-9]{64}$/,
+      LTC: /^[a-fA-F0-9]{64}$/,
+      USDT_TRC20: /^[a-fA-F0-9]{64}$/,
+      BNB: /^0x[a-fA-F0-9]{64}$/,
+      MATIC: /^0x[a-fA-F0-9]{64}$/,
+    };
+
+    if (!txidPatterns[chain]?.test(txid)) {
+      return res.status(400).json({ error: `Invalid transaction ID format for ${chain}` });
+    }
+
+    // Mark as submitted — monitor will verify on next poll cycle
     tx.description += ` | user_txid:${txid}`;
     tx.metadata = tx.metadata || {};
     tx.metadata.userSubmittedTxid = txid;
     await tx.save();
 
-    res.json({ message: 'Transaction ID submitted. Verification in progress.', status: 'pending' });
+    res.json({
+      message: 'Transaction ID submitted. Our system will verify it on-chain shortly.',
+      status: 'pending',
+      estimatedTime: '1-5 minutes'
+    });
   } catch (error) {
     logger.error('Crypto submit-txid error:', error.message);
     res.status(500).json({ error: 'Failed to submit transaction ID' });

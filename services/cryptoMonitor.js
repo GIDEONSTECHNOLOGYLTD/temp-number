@@ -149,6 +149,7 @@ class CryptoMonitor {
     this.interval = null;
     this.pollIntervalMs = 60 * 1000; // poll every 60s
     this.seenTxids = new Set(); // avoid reprocessing
+    this.cleanupInterval = null;
   }
 
   start() {
@@ -157,11 +158,42 @@ class CryptoMonitor {
     this.interval = setInterval(() => this.poll(), this.pollIntervalMs);
     // Run immediately on start
     setTimeout(() => this.poll(), 5000);
+
+    // Cleanup expired deposits every 5 minutes
+    this.cleanupInterval = setInterval(() => this.cleanupExpired(), 5 * 60 * 1000);
+    setTimeout(() => this.cleanupExpired(), 10000);
   }
 
   stop() {
     if (this.interval) clearInterval(this.interval);
+    if (this.cleanupInterval) clearInterval(this.cleanupInterval);
     this.interval = null;
+    this.cleanupInterval = null;
+  }
+
+  // Expire pending deposits older than 24 hours
+  async cleanupExpired() {
+    try {
+      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000); // 24 hours ago
+      const result = await Transaction.updateMany(
+        {
+          type: 'deposit_pending',
+          status: 'pending',
+          created_at: { $lt: cutoff },
+        },
+        {
+          $set: {
+            status: 'expired',
+            description: 'Deposit expired — payment not received within 24 hours',
+          },
+        }
+      );
+      if (result.modifiedCount > 0) {
+        logger.info(`Crypto cleanup: expired ${result.modifiedCount} old pending deposits`);
+      }
+    } catch (err) {
+      logger.error('Crypto cleanup error:', err.message);
+    }
   }
 
   getConfiguredChains() {
@@ -204,6 +236,37 @@ class CryptoMonitor {
       }
 
       await this.creditDeposit(pending, tx, chain);
+    }
+
+    // Also check user-submitted txids that might not match by amount
+    await this.checkSubmittedTxids(chain, txs);
+  }
+
+  // Verify user-submitted txids that didn't match by amount
+  async checkSubmittedTxids(chain, chainTxs) {
+    try {
+      // Find pending deposits with user-submitted txids
+      const pending = await Transaction.find({
+        type: 'deposit_pending',
+        status: 'pending',
+        'metadata.chain': chain,
+        'metadata.userSubmittedTxid': { $exists: true, $ne: null },
+      }).lean();
+
+      for (const dep of pending) {
+        const submittedTxid = dep.metadata.userSubmittedTxid;
+        const chainTx = chainTxs.find(t => t.txid === submittedTxid);
+
+        if (chainTx) {
+          const cfg = CHAINS[chain];
+          if (chainTx.confirmations >= cfg.confirmationsNeeded) {
+            logger.info(`User-submitted txid verified: ${submittedTxid} for deposit ${dep._id}`);
+            await this.creditDeposit(dep, chainTx, chain);
+          }
+        }
+      }
+    } catch (err) {
+      logger.error('checkSubmittedTxids error:', err.message);
     }
   }
 
