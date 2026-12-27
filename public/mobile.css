@@ -1,0 +1,87 @@
+/* ── Mobile / iOS UX hardening ────────────────────────────────────────────
+   Loaded last on every page. Fixes the classic iOS Safari pain points:
+   auto-zoom on input focus, 100vh jumping with the URL bar, and
+   notch/home-indicator safe areas. */
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+/* Remove the 300ms tap delay and double-tap zoom on interactive elements */
+button, a, [role="button"], .nav-btn, .crypto-option, .service-card,
+.country-card, .dropdown-item {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 768px) {
+    /* iOS Safari zooms the whole page when a focused input is < 16px.
+       Force 16px on every field — readability win, no zoom jump. */
+    input, select, textarea {
+        font-size: 16px !important;
+    }
+
+    /* 100vh on iOS includes the area behind the dynamic toolbar —
+       content jumps when the URL bar hides. dvh tracks the visible area. */
+    @supports (height: 100dvh) {
+        body, .app-container, .auth-container, .auth-wrapper,
+        .dashboard-container, .admin-container, main {
+            min-height: 100dvh;
+        }
+    }
+
+    /* Notched iPhones: keep fixed chrome clear of the status bar
+       and home indicator. */
+    @supports (padding: env(safe-area-inset-top)) {
+        .navbar {
+            padding-top: calc(16px + env(safe-area-inset-top));
+        }
+        header nav, nav {
+            padding-top: env(safe-area-inset-top);
+        }
+        .toast-container {
+            top: calc(80px + env(safe-area-inset-top));
+        }
+        .app-container {
+            padding-top: calc(100px + env(safe-area-inset-top));
+        }
+        @media (max-width: 480px) {
+            .app-container {
+                padding-top: calc(90px + env(safe-area-inset-top));
+            }
+        }
+    }
+
+    /* Prevent horizontal overflow — long addresses/keys must wrap, not scroll */
+    body {
+        overflow-x: hidden;
+    }
+    .mono, code, pre, input[readonly] {
+        word-break: break-all;
+        overflow-wrap: anywhere;
+    }
+
+    /* Comfortable tap targets on small screens */
+    .nav-btn, .dropdown-item, .crypto-option {
+        min-height: 44px;
+    }
+}
+
+/* QR + wallet row: stack vertically on small screens so the code stays scannable */
+@media (max-width: 480px) {
+    #cryptoQrRow {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+    }
+    #cryptoQrImg {
+        width: 180px !important;
+        height: 180px !important;
+    }
+}
+
+/* Landscape phones: keep the AI chat button reachable but compact */
+@media (max-height: 500px) and (orientation: landscape) {
+    #ai-chat-btn { bottom: 12px; right: 12px; width: 48px; height: 48px; }
+    #ai-chat-panel { bottom: 70px; max-height: calc(100dvh - 90px); }
+}

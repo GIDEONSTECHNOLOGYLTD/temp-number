@@ -32,13 +32,13 @@
   if (!getToken()) return; // guests don't see the assistant
 
   const css = `
-    #ai-chat-btn{position:fixed;bottom:20px;right:20px;width:56px;height:56px;border-radius:50%;
+    #ai-chat-btn{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));right:calc(20px + env(safe-area-inset-right,0px));width:56px;height:56px;border-radius:50%;
       background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border:none;cursor:pointer;
       font-size:22px;box-shadow:0 4px 20px rgba(99,102,241,.45);z-index:9998;
       display:flex;align-items:center;justify-content:center;transition:transform .2s}
     #ai-chat-btn:hover{transform:scale(1.08)}
-    #ai-chat-panel{position:fixed;bottom:88px;right:20px;width:340px;max-width:calc(100vw - 32px);
-      height:440px;max-height:calc(100vh - 120px);background:#14141f;border:1px solid #2a2a3d;
+    #ai-chat-panel{position:fixed;bottom:calc(88px + env(safe-area-inset-bottom,0px));right:calc(20px + env(safe-area-inset-right,0px));width:340px;max-width:calc(100vw - 32px);
+      height:440px;max-height:calc(100dvh - 120px);background:#14141f;border:1px solid #2a2a3d;
       border-radius:16px;display:none;flex-direction:column;overflow:hidden;z-index:9999;
       box-shadow:0 12px 40px rgba(0,0,0,.5)}
     #ai-chat-panel.open{display:flex}
@@ -57,13 +57,13 @@
     .ai-typing{align-self:flex-start;color:#8b8b9e;font-size:12px;padding:4px 12px}
     .ai-input{display:flex;gap:8px;padding:10px;border-top:1px solid #2a2a3d;background:#1a1a28}
     .ai-input input{flex:1;background:#0f0f1a;border:1px solid #2a2a3d;border-radius:10px;
-      padding:9px 12px;color:#e5e7eb;font-size:13px;outline:none}
+      padding:9px 12px;color:#e5e7eb;font-size:16px;outline:none}
     .ai-input input:focus{border-color:#6366f1}
     .ai-input button{background:#6366f1;color:#fff;border:none;border-radius:10px;
       padding:0 14px;cursor:pointer;font-size:15px}
     .ai-input button:disabled{opacity:.5;cursor:default}
     @media (max-width:480px){
-      #ai-chat-panel{right:12px;bottom:80px;width:calc(100vw - 24px)}
+      #ai-chat-panel{right:12px;bottom:calc(80px + env(safe-area-inset-bottom,0px));width:calc(100vw - 24px)}
     }
   `;
 
