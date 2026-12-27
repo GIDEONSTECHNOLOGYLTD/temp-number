@@ -335,7 +335,16 @@ router.get('/crypto-pending', adminAuth, async (req, res) => {
       id: p._id,
       user: byUser[p.user_id] || { email: 'Unknown' },
       amount: p.amount,
+      type: p.type,
       description: p.description,
+      // On-chain details needed to verify before confirming
+      chain: p.metadata?.chain || null,
+      address: p.metadata?.address || null,
+      expectedCryptoAmount: p.metadata?.expectedCryptoAmount ?? null,
+      userSubmittedTxid: p.metadata?.userSubmittedTxid || null,
+      seenTxid: p.metadata?.seenTxid || null,
+      confirmations: p.metadata?.confirmations ?? null,
+      confirmationsRequired: p.metadata?.confirmationsRequired ?? null,
       created_at: p.created_at,
       status: p.status
     })));

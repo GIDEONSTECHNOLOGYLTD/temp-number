@@ -17,6 +17,9 @@ const COINGECKO_IDS = {
 
 let cache = { prices: {}, timestamp: 0 };
 const CACHE_TTL = 60 * 1000; // 60 seconds
+// Prices older than this are too stale to price a deposit against —
+// a wrong rate means users over/underpay vs market value.
+const MAX_STALE_MS = 10 * 60 * 1000;
 
 async function getPrices() {
   if (Date.now() - cache.timestamp < CACHE_TTL && Object.keys(cache.prices).length > 0) {
@@ -56,7 +59,17 @@ const FALLBACK_RATES = {
 
 async function getRate(chain) {
   const prices = await getPrices();
-  return prices[chain] || FALLBACK_RATES[chain];
+  const live = prices[chain];
+  if (live) return live;
+
+  // Stale-cache window: usable for display, NOT for pricing deposits.
+  // Beyond MAX_STALE_MS we return null so /api/crypto/create fails loudly
+  // instead of locking in a hardcoded rate that may be far from market.
+  if (Date.now() - cache.timestamp > MAX_STALE_MS) {
+    if (chain === 'USDT_TRC20') return FALLBACK_RATES[chain]; // USDT ≈ $1 always
+    return null;
+  }
+  return FALLBACK_RATES[chain] || null;
 }
 
 module.exports = { getPrices, getRate, FALLBACK_RATES };

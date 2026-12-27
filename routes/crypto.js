@@ -76,13 +76,28 @@ function generateUniqueAmount(baseCryptoAmount, chain) {
   };
 }
 
-// Convert USD to crypto amount with unique fraction
-async function usdToCrypto(usdAmount, chain) {
+// Convert USD to crypto amount with unique fraction.
+// Retries until the amount doesn't collide with any pending deposit on the
+// same chain — a collision would credit the wrong user or strand a payment.
+async function usdToCryptoUnique(usdAmount, chain) {
   const rate = await getRate(chain);
   if (!rate) throw new Error(`No exchange rate available for ${chain}`);
 
-  const baseCrypto = usdAmount / rate;
-  return generateUniqueAmount(baseCrypto, chain);
+  const tolerance = 0.000005;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = generateUniqueAmount(usdAmount / rate, chain);
+    const clash = await Transaction.findOne({
+      type: 'deposit_pending',
+      status: 'pending',
+      'metadata.chain': chain,
+      'metadata.expectedCryptoAmount': {
+        $gte: candidate.cryptoAmount - tolerance,
+        $lte: candidate.cryptoAmount + tolerance,
+      },
+    }).lean();
+    if (!clash) return { ...candidate, rate };
+  }
+  throw new Error('Could not generate a unique deposit amount — please try again');
 }
 
 // ── Create crypto deposit ────────────────────────────────────────────────────
@@ -109,12 +124,19 @@ router.post('/create', authenticateToken, async (req, res) => {
     const user = await User.findById(req.userId).lean();
     if (!user) return res.status(404).json({ error: 'User not found' });
 
+    // Cap pending deposits per user — prevents spam-farming deposit requests
+    const pendingCount = await Transaction.countDocuments({
+      user_id: req.userId, type: 'deposit_pending', status: 'pending',
+    });
+    if (pendingCount >= 10) {
+      return res.status(429).json({ error: 'Too many pending deposits. Wait for existing ones to confirm or expire.' });
+    }
+
     const bonusUSD = depositBonus(paidUSD);
     const creditUSD = parseFloat((paidUSD + bonusUSD).toFixed(2));
 
-    const { cryptoAmount, cryptoAmountStr } = await usdToCrypto(creditUSD, chain);
+    const { cryptoAmount, cryptoAmountStr, rate } = await usdToCryptoUnique(creditUSD, chain);
     const address = process.env[`CRYPTO_${chain}_ADDRESS`];
-    const rate = await getRate(chain);
 
     const txId = uuidv4();
 

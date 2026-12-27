@@ -47,6 +47,8 @@ const CHAINS = {
             : 0;
           txs.push({
             txid: tx.tx_hash,
+            // Unique per output — one tx can pay us in multiple outputs
+            ref: `${tx.tx_hash}:${tx.tx_output_n}`,
             amount: received / 1e8,
             confirmations,
             from: 'unknown',
@@ -58,8 +60,9 @@ const CHAINS = {
   },
   ETH: {
     addressEnv: 'CRYPTO_ETH_ADDRESS',
-    // Etherscan needs API key; fallback to public RPC
-    apiUrl: (addr) => `https://api.etherscan.io/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.ETHERSCAN_API_KEY || 'YourApiKeyToken'}`,
+    apiUrl: (addr) => `https://api.etherscan.io/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.ETHERSCAN_API_KEY || ''}`,
+    // No-key fallback — Blockscout exposes an Etherscan-compatible API
+    fallbackApiUrl: (addr) => `https://eth.blockscout.com/api?module=account&action=txlist&address=${addr}&sort=desc`,
     decimals: 18,
     confirmationsNeeded: 12,
     extractTx: (data, ctx) => {
@@ -92,6 +95,7 @@ const CHAINS = {
             : 0;
           txs.push({
             txid: tx.tx_hash,
+            ref: `${tx.tx_hash}:${tx.tx_output_n}`,
             amount: received / 1e8,
             confirmations,
             from: 'unknown',
@@ -131,7 +135,9 @@ const CHAINS = {
   },
   BNB: {
     addressEnv: 'CRYPTO_BNB_ADDRESS',
-    apiUrl: (addr) => `https://api.bscscan.com/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.BSCSCAN_API_KEY || 'YourApiKeyToken'}`,
+    apiUrl: (addr) => `https://api.bscscan.com/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.BSCSCAN_API_KEY || ''}`,
+    // Routescan offers a free Etherscan-compatible API — no key needed
+    fallbackApiUrl: (addr) => `https://api.routescan.io/v2/network/mainnet/evm/56/etherscan/api?module=account&action=txlist&address=${addr}&sort=desc`,
     decimals: 18,
     confirmationsNeeded: 15,
     extractTx: (data, ctx) => {
@@ -150,7 +156,8 @@ const CHAINS = {
   },
   MATIC: {
     addressEnv: 'CRYPTO_MATIC_ADDRESS',
-    apiUrl: (addr) => `https://api.polygonscan.com/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.POLYGONSCAN_API_KEY || 'YourApiKeyToken'}`,
+    apiUrl: (addr) => `https://api.polygonscan.com/api?module=account&action=txlist&address=${addr}&sort=desc&apikey=${process.env.POLYGONSCAN_API_KEY || ''}`,
+    fallbackApiUrl: (addr) => `https://api.routescan.io/v2/network/mainnet/evm/137/etherscan/api?module=account&action=txlist&address=${addr}&sort=desc`,
     decimals: 18,
     confirmationsNeeded: 50,
     extractTx: (data, ctx) => {
@@ -259,11 +266,32 @@ class CryptoMonitor {
       }
     }
 
-    const { data } = await axios.get(url, { timeout: 15000 });
+    // Fetch tx history — try primary explorer, fall back to the no-key
+    // compatible endpoint when the primary rejects (missing/invalid API key).
+    // Etherscan-family APIs signal key errors as { status:'0', result:'<string>' }.
+    let data = null;
+    const urls = [cfg.apiUrl(address)];
+    if (cfg.fallbackApiUrl) urls.push(cfg.fallbackApiUrl(address));
+    for (const u of urls) {
+      try {
+        const res = await axios.get(u, { timeout: 15000 });
+        const d = res.data;
+        const isApiError = d && typeof d === 'object' && d.status === '0' && typeof d.result === 'string';
+        if (!isApiError) { data = d; break; }
+        logger.warn(`Explorer rejected ${chain} query (${d.result?.slice(0, 60)}) — trying fallback`);
+      } catch (e) {
+        logger.warn(`Explorer fetch failed for ${chain}: ${e.message}`);
+      }
+    }
+    if (data == null) {
+      logger.error(`All explorers failed for ${chain} — deposits on this chain will not be detected this cycle`);
+      return;
+    }
     const txs = cfg.extractTx(data, { address, tipHeight });
 
     for (const tx of txs) {
-      if (this.seenTxids.has(tx.txid)) continue;
+      const dedupeKey = tx.ref || tx.txid;
+      if (this.seenTxids.has(dedupeKey)) continue;
 
       // Find a pending deposit matching this amount (within tolerance)
       const pending = await this.findMatchingDeposit(chain, tx.amount, address);
@@ -272,7 +300,7 @@ class CryptoMonitor {
         // manually credit over/underpayments. Amounts are unique per
         // deposit, so it can never match a future one either.
         logger.warn(`UNMATCHED crypto tx ${tx.txid} on ${chain}: ${tx.amount} to ${address} — no pending deposit matched. May be an over/underpayment needing manual review.`);
-        this.seenTxids.add(tx.txid);
+        this.seenTxids.add(dedupeKey);
         continue;
       }
 
@@ -295,7 +323,7 @@ class CryptoMonitor {
       }
 
       await this.creditDeposit(pending, tx, chain);
-      this.seenTxids.add(tx.txid);
+      this.seenTxids.add(dedupeKey);
       // Cap the set — it grows forever otherwise (memory leak on busy chains)
       if (this.seenTxids.size > 10000) {
         const first = this.seenTxids.values().next().value;
@@ -351,11 +379,14 @@ class CryptoMonitor {
     if (!address) return null; // never match without knowing our receiving address
 
     // Find pending crypto deposits for this chain
+    // Oldest first — deposits closest to expiry get first claim on a payment.
+    // Limit raised: >50 pending deposits on one chain would otherwise make
+    // older deposits unmatchable.
     const pending = await Transaction.find({
       type: 'deposit_pending',
       status: 'pending',
       'metadata.chain': chain,
-    }).sort({ created_at: -1 }).limit(50).lean();
+    }).sort({ created_at: 1 }).limit(200).lean();
 
     let best = null;
     for (const tx of pending) {
@@ -408,7 +439,13 @@ class CryptoMonitor {
       { new: true }
     );
     if (!user) {
-      logger.error(`Crypto payment: user ${transaction.user_id} not found for tx ${cryptoTx.txid}`);
+      // Revert the claim so the deposit stays pending and shows up in the
+      // admin Deposits page — funds arrived but couldn't be credited.
+      logger.error(`Crypto payment ORPHANED: user ${transaction.user_id} not found for tx ${cryptoTx.txid} — deposit ${transaction._id} left pending for manual review`);
+      await Transaction.updateOne(
+        { _id: transaction._id },
+        { $set: { status: 'pending' } }
+      ).catch(() => {});
       return;
     }
 
